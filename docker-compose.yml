@@ -1,0 +1,27 @@
+services:
+  backend:
+    image: ${DOCKERHUB_USERNAME:-local}/inbound-call-crm-backend:latest
+    build:
+      context: ./call_agent_backend
+    env_file:
+      - ./call_agent_backend/.env
+    ports:
+      - "8000:8000"
+    volumes:
+      - backend_media:/app/media
+    restart: unless-stopped
+
+  frontend:
+    image: ${DOCKERHUB_USERNAME:-local}/inbound-call-crm-frontend:latest
+    build:
+      context: ./call_agent_frontend
+      args:
+        NEXT_PUBLIC_CALL_API_URL: ${NEXT_PUBLIC_CALL_API_URL:-http://localhost:8000}
+    ports:
+      - "3010:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  backend_media:

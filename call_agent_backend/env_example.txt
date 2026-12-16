@@ -1,0 +1,149 @@
+# AI Services
+GROQ_API_KEY=your_groq_api_key_here
+GOOGLE_STT_API_KEY=your_google_stt_api_key
+GOOGLE_TTS_API_KEY=your_google_tts_api_key
+GEMINI_API_KEY=your_gemini_api_key
+GEMINI_EMBEDDING_MODEL=gemini-embedding-2
+EMBEDDING_PROVIDER=openrouter
+OPENROUTER_EMBEDDING_MODEL=openai/text-embedding-3-small
+OPENAI_EMBEDDING_MODEL=text-embedding-3-small
+EMBEDDING_DIMENSIONS=1536
+GOOGLE_API_KEY=your_google_api_key
+SARVAM_API_KEY=your_sarvam_api_key
+
+# Piopiy Configuration
+APP_ID=your_piopiy_app_id
+APP_SECRET=your_piopiy_app_secret
+CALLER_ID=your_caller_phone_number
+TO_NUMBER=your_default_to_number
+AGENT_NUMBER=your_agent_phone_number
+PIOPIY_NUMBER=your_piopiy_phone_number
+
+# WebSocket and URLs
+WEBSOCKET_URL=wss://your-websocket-url.ngrok-free.app
+TTS_URL=https://texttospeech.googleapis.com/v1/text:synthesize?key=your_google_api_key
+
+# Deepgram
+DG_API_KEY=your_deepgram_api_key
+
+# Database
+MONGO_URI=mongodb://mongodb:27017/ai_agent
+MONGO_DB=ai_agent_assist
+
+# Shared brain retrieval. A valid OpenAI key enables embeddings; Atlas vector
+# search is attempted first and lexical retrieval remains a safe fallback.
+OPENROUTER_API_KEY=
+OPENROUTER_MODEL=openai/gpt-oss-20b
+# Retell Custom LLM bridge. Keep disabled until the Retell agent is configured.
+# Retell connects to: wss://your-public-domain/api/retell/llm-websocket?token=<secret>
+# Retell appends {call_id}. Retell Custom LLM sockets do not send arbitrary
+# authentication headers, so use the URL token below and keep it private.
+RETELL_CUSTOM_LLM_ENABLED=false
+# Create an API key with the webhook badge in Retell and keep it server-side.
+RETELL_API_KEY=
+RETELL_CUSTOM_LLM_SECRET=replace-with-a-long-random-secret
+RETELL_OPENROUTER_MODEL=openai/gpt-oss-20b
+RETELL_BEGIN_MESSAGE=Hello, how can I help you today?
+RETELL_MAX_RESPONSE_TOKENS=60
+# Keep false in production unless transcript/answer content is explicitly needed for debugging.
+RETELL_LOG_CONTENT=false
+# Priority order for the same model. OpenRouter fails over automatically when a provider is unavailable.
+RETELL_OPENROUTER_PROVIDER_ORDER=coreweave,deepinfra,groq
+RETELL_OPENROUTER_REASONING_EFFORT=low
+
+RAG_EMBEDDING_MODEL=text-embedding-3-small
+RAG_ATLAS_VECTOR_SEARCH=true
+RAG_ATLAS_VECTOR_INDEX_NAME=vector_index
+RAG_MIN_RELEVANCE=0.2
+RAG_VECTOR_ONLY_MIN=0.4
+LLM_TEMPERATURE=0.2
+RAG_TEMPERATURE=0.2
+CONVERSATION_TEMPERATURE=0.35
+TOOL_TEMPERATURE=0.0
+CLASSIFICATION_TEMPERATURE=0.0
+LLM_TOP_P=1.0
+
+# Frontend Origins
+FRONTEND_ORIGIN=https://your-frontend-domain.vercel.app
+FRONTEND_ORIGIN_ALT=http://localhost:3000
+
+# Port Configuration (for reference - not used in single FastAPI app)
+CONFIG_API_PORT=5001
+LEADS_API_PORT=5002
+CALLS_API_PORT=5004
+WEBHOOK_PORT=3001
+WEBSOCKET_PORT=8765
+
+# Server
+PORT=8000
+AUTH_SECRET=replace-with-a-long-random-secret
+APP_ENV=production
+ALLOW_PUBLIC_SIGNUP=false
+WORKSPACE_NAME=Your business name
+# Required only when unauthenticated voice/SMS webhooks serve multiple workspaces from one database.
+INBOUND_WORKSPACE_ID=
+PUBLIC_APP_URL=http://127.0.0.1:3000
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_USERNAME=
+SMTP_PASSWORD=
+SMTP_FROM=
+SMTP_USE_TLS=true
+
+# Gmail email automations (use a Google App Password, never your normal password)
+GMAIL_ADDRESS=
+GMAIL_APP_PASSWORD=
+GMAIL_SMTP_HOST=smtp.gmail.com
+GMAIL_SMTP_PORT=587
+GMAIL_SMTP_SSL=false
+GMAIL_APPROVAL_EMAIL=
+
+# Namecheap Private Email for individually approved Dubai messages.
+# Set the mailbox password only in the backend environment or secret manager.
+PRIVATE_EMAIL_ADDRESS=raj@buildwithraj.com
+PRIVATE_EMAIL_PASSWORD=
+
+# Prospect discovery (Google Places API New; requires Places API enabled and billing)
+GOOGLE_PLACES_API_KEY=
+
+# Twilio Voice
+TWILIO_ACCOUNT_SID=ACxxxxxxxx
+TWILIO_AUTH_TOKEN=your_twilio_auth_token
+TWILIO_PHONE_NUMBER=+1xxxxxxxxxx
+TWILIO_CALLER_ID=+1xxxxxxxxxx
+# SMS sender; use a Twilio number or approved sender that can send to Australian mobiles.
+TWILIO_SMS_FROM=+61xxxxxxxxx
+TWILIO_DEFAULT_REGION=AU
+TWILIO_PUBLIC_BASE_URL=https://your-public-ngrok-domain.ngrok-free.app
+TWILIO_CONVERSATION_LANG=en-US
+TWILIO_HUMAN_AGENT_NUMBER=+1xxxxxxxxxx
+TWILIO_VALIDATE_SIGNATURES=true
+
+# Optional self-managed voice route: Twilio Media Streams -> Deepgram -> AI Brain -> ElevenLabs.
+# Keep false until the credentials below are configured. Route the Twilio number to
+# /api/custom-voice/inbound only when you want this path rather than Retell.
+CUSTOM_TWILIO_VOICE_ENABLED=false
+DEEPGRAM_API_KEY=
+DEEPGRAM_TTS_VOICE=aura-2-thalia-en
+DEEPGRAM_TTS_VOICE_UR=flux-ambreen-ur
+CUSTOM_AUTO_LANGUAGE=true
+CUSTOM_STT=flux
+CUSTOM_DEEPGRAM_MODEL=nova-3
+ELEVENLABS_API_KEY=
+ELEVENLABS_VOICE_ID=
+ELEVENLABS_VOICE_AR=
+ELEVENLABS_VOICE_UR=
+ELEVENLABS_MODEL_ID=eleven_v4_turbo
+
+# WhatsApp: auto selects Meta direct Cloud API first, then Twilio WhatsApp.
+# Set WHATSAPP_PROVIDER=meta or twilio to force one path.
+WHATSAPP_PROVIDER=auto
+WHATSAPP_VERIFY_TOKEN=replace-with-a-webhook-verification-token
+WHATSAPP_ACCESS_TOKEN=your_meta_cloud_api_access_token
+WHATSAPP_PHONE_NUMBER_ID=your_meta_phone_number_id
+WHATSAPP_AUTO_REPLY_ENABLED=true
+TWILIO_WHATSAPP_NUMBER=+1xxxxxxxxxx
+LOCAL_WHATSAPP_BACKEND_URL=http://127.0.0.1:8000
+LOCAL_WHATSAPP_PORT=8787
+# Optional shared secret if the local bridge is exposed beyond localhost.
+LOCAL_WHATSAPP_SERVICE_TOKEN=

@@ -1,0 +1,42 @@
+name: CRM browser smoke
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  browser-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Start the built app
+        run: |
+          npm run start -- -p 3107 > "$RUNNER_TEMP/relaydesk-next.log" 2>&1 &
+          for attempt in {1..60}; do
+            if curl --fail --silent --output /dev/null http://127.0.0.1:3107/login; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/relaydesk-next.log"
+          exit 1
+      - name: Check CRM lists in Chromium
+        env:
+          CRM_REVIEW_BROWSER: /usr/bin/google-chrome
+          CRM_REVIEW_OUTPUT: ${{ runner.temp }}/crm-review-ui
+        run: xvfb-run -a node scripts/check-crm-paging.mjs
+      - name: Upload browser results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crm-browser-smoke
+          path: |
+            ${{ runner.temp }}/crm-review-ui
+            ${{ runner.temp }}/relaydesk-next.log
+          if-no-files-found: ignore

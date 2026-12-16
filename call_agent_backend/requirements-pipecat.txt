@@ -1,0 +1,2 @@
+# Compatibility install entry point. The standard backend now includes Pipecat.
+-r requirements.txt

@@ -1,0 +1,44 @@
+# Local and production secrets
+.env
+.env.*
+*.env
+!.env.example
+!.env.*.example
+**/.env
+**/.env.*
+**/*.env
+!**/.env.example
+!**/.env.*.example
+
+# Python artifacts and environments
+**/__pycache__/
+**/*.py[cod]
+**/.venv/
+**/venv/
+**/.pytest_cache/
+**/.cache/
+
+# Node and Next.js artifacts
+**/node_modules/
+**/.next/
+**/out/
+**/coverage/
+**/*.tsbuildinfo
+
+# Local sessions, logs, uploaded data, and generated output
+**/.wwebjs_auth/
+**/.wwebjs_cache/
+**/media/
+**/uploads/
+**/data/outreach/
+*.log
+/logs/
+/tmp/
+/output/
+/outputs/
+
+# Local audit and review notes
+/CRM_DEEP_AUDIT_REPORT.md
+/CRM_FIX_COMPLETION_2026-10-30.md
+/CRM_TOP_10_REVIEW_2026-10-30.md
+/target.md

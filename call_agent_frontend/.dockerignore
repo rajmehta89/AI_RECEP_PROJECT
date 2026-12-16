@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.local.example
+.git
+.idea
+.impeccable
+node_modules
+.next*
+*.tsbuildinfo
+*.log
+coverage

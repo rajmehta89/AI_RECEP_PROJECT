@@ -1,0 +1,42 @@
+# Twilio-first backend dependencies compatible with current Python builds
+fastapi>=0.116,<1
+uvicorn[standard]>=0.30,<1
+python-multipart>=0.0.18
+
+# Database and validation
+pymongo>=4.17,<5
+pydantic[email]>=2.11,<3
+
+# Shared brain ingestion, chunking, embeddings, and MongoDB vector-store support
+llama-index-core>=0.14,<0.15
+llama-index-vector-stores-mongodb>=0.10,<0.11
+llama-index-embeddings-openai>=0.5,<0.6
+pypdf>=5,<7
+beautifulsoup4>=4.12,<5
+
+# Core runtime utilities
+python-dotenv>=1.0.0
+requests>=2.31.0
+httpx>=0.28,<1
+aiohttp>=3.10,<4
+
+# Realtime and audio helpers
+websockets>=13,<17
+websocket-client>=1.8,<2
+numpy>=2.0,<3
+fastembed>=0.9,<1  # local query embeddings for fast knowledge search (brain_service.local_embeddings)
+scipy>=1.14,<2
+pipecat-ai[deepgram]==1.15.0  # shared STT/TTS runtime for every supported call language
+
+# LLM and telephony
+groq>=0.31,<2
+openai>=2.0,<4
+twilio>=9.3,<10
+
+# Phone number checks for any country (Google libphonenumber)
+phonenumbers>=9.0
+
+# Legacy compatibility only
+piopiy>=1.2.2
+cryptography>=44,<50  # encrypts saved integration secrets (secret_store.py: Shopify app keys)
+tzdata>=2024.1  # time zones for the email send window (Windows has no system zone data)
