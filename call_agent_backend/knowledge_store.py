@@ -8,10 +8,12 @@ from datetime import datetime
 from typing import Any
 
 
-def replace_source(database: Any, source_id: str, documents: list, source: dict | None, replaced_ids: list | None = None) -> None:
+def replace_source(database: Any, source_id: str, documents: list, source: dict | None, replaced_ids: list | None = None, *, on_commit=None) -> None:
     old_ids = list(dict.fromkeys([source_id, *(replaced_ids or [])]))
 
     def commit(session):
+        if on_commit is not None:
+            on_commit(session)
         database.brain_documents.delete_many({"source_id": {"$in": old_ids}}, session=session)
         if source_id == "brain_settings":
             database.brain_documents.delete_many({"source_id": {"$exists": False}}, session=session)

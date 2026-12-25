@@ -21,6 +21,7 @@ AUTO_VOICE_LEADS = {
 LABELS = {
     "calls": "Call history, transcripts, analysis, and recording links",
     "ai_activity": "Voice AI activity",
+    "knowledge_reviews": "Flagged transcript questions and review history",
     "inbox_threads": "Call inbox state",
     "notifications": "Call notifications",
     "team_messages": "Notes attached to call threads",
@@ -49,6 +50,7 @@ def _queries() -> Dict[str, Dict[str, Any]]:
     threads = {"$in": thread_keys} if thread_keys else {"$in": []}
     return {
         "calls": {},
+        "knowledge_reviews": {},
         "ai_activity": {"channel": "voice"},
         "inbox_threads": {"_id": threads},
         "notifications": {"$or": [{"channel": "voice"}, {"conversation_id": threads}]},
@@ -77,7 +79,7 @@ def reset_data(payload: ResetRequest, user: Dict[str, Any] = Depends(require_per
     deleted: Dict[str, int] = {}
     try:
         # Resolve thread keys before removing calls, then delete dependent records first.
-        for name in ("ai_activity", "inbox_threads", "notifications", "team_messages", "leads", "calls"):
+        for name in ("knowledge_reviews", "ai_activity", "inbox_threads", "notifications", "team_messages", "leads", "calls"):
             deleted[name] = mongo_client.db[name].delete_many(queries[name]).deleted_count
         mongo_client.audit_logs.insert_one({
             "actor": str(user.get("_id")), "action": "call_data_reset", "resource": "calls",

@@ -122,8 +122,12 @@ def overview(tz_offset: int = Query(0, ge=-14 * 60, le=14 * 60), day: str = Quer
     # Follow-ups: open conversations where the team has to act, most recently filed first, with the AI's reason.
     task_threads = sorted((thread for thread in open_threads if thread.get("stage") in TASK_STAGES),
                           key=lambda thread: thread.get("stage_at") or thread.get("last_at") or datetime.min, reverse=True)
+    pending = [row for row in threads if (row.get("callback") or {}).get("status") in {"scheduled", "needs_time"}]
+    pending.sort(key=lambda row: ((row["callback"].get("due_at") or datetime.max), row["key"]))
+    pending_keys = {row["key"] for row in pending}
+    task_threads = pending + [row for row in task_threads if row["key"] not in pending_keys]
     follow_ups = [{"key": thread["key"], "name": thread["name"], "phone": thread.get("phone"), "stage": thread.get("stage"),
-                   "stage_label": inbox_api.STAGE_LABELS.get(thread.get("stage"), thread.get("stage")),
+                   "callback": thread.get("callback"), "stage_label": inbox_api.STAGE_LABELS.get(thread.get("stage"), thread.get("stage")),
                    "reason": thread.get("stage_reason") or thread.get("summary") or thread.get("preview") or "",
                    "at": thread.get("stage_at") or thread.get("last_at"), "assigned_to_name": thread.get("assigned_to_name")}
                   for thread in task_threads[:12]]

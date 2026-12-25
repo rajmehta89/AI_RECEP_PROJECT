@@ -1,7 +1,7 @@
 // Bump this whenever app bundles change in a way that must invalidate an installed PWA.
 // v3 cached the pre-permissions-fix Call forwarding chunk; v4 drops dev-server chunks cached before 2026-10-28
 // (same names, new code: hydration errors on localhost).
-const OFFLINE_CACHE = 'relaydesk-offline-v4'
+const OFFLINE_CACHE = 'relaydesk-offline-v5'
 // The dev server reuses bundle names while their code changes: never cache there.
 const DEVELOPMENT = ['localhost', '127.0.0.1'].includes(self.location.hostname)
 const PRECACHE_URLS = [
@@ -10,6 +10,8 @@ const PRECACHE_URLS = [
   '/icons/relaydesk-180.png',
   '/icons/relaydesk-192.png',
   '/icons/relaydesk-512.png',
+  '/icons/relaydesk-maskable-192.png',
+  '/icons/relaydesk-maskable-512.png',
 ]
 
 self.addEventListener('install', (event) => {

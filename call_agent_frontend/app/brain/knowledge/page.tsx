@@ -1,5 +1,6 @@
 'use client'
 
+import KnowledgeReview from '@/components/KnowledgeReview'
 import { useEffect, useRef, useState } from 'react'
 import { BrainCircuit, FileText, Globe, Plus, Save, ShoppingBag, Trash2, Upload } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -25,14 +26,29 @@ const FIELDS: { key: string; label: string; hint: string; list?: boolean; tall?:
 const SOURCE_ICON: Record<string, typeof Globe> = { web: Globe, pdf: FileText, shopify: ShoppingBag, settings: BrainCircuit }
 const asText = (value: unknown, list?: boolean) => list ? (Array.isArray(value) ? value.map(String).join('\n') : String(value || '')) : typeof value === 'string' ? value : value ? JSON.stringify(value, null, 2) : ''
 const updated = (value?: string) => { const date = value ? new Date(value) : null; return date && !Number.isNaN(date.getTime()) ? date.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '' }
+const importedCatalogues = new Set(['woocommerce', 'product_feed', 'catalogue_file', 'bigcommerce'])
+function needsImportReview(source: Source, now: number) {
+  const imported = Date.parse(source.updated_at || '')
+  return importedCatalogues.has(source.source_type) && (!Number.isFinite(imported) || now - imported >= 86_400_000)
+}
 
 export default function KnowledgePage() {
   const [brain, setBrain] = useState<Brain>({})
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [sources, setSources] = useState<Source[]>([])
+  const [reviewImports, setReviewImports] = useState(false)
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60000)
+    return () => window.clearInterval(timer)
+  }, [])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [busy, setBusy] = useState('')  // source id (or 'url' / 'pdf') with an action in progress
+  const [token, setToken] = useState('')
+  const [storeHash, setStoreHash] = useState('')
+  const [currency, setCurrency] = useState('')
+  const [sourceKind, setSourceKind] = useState('web')
   const [url, setUrl] = useState('')
   const [error, setError] = useState('')
   const file = useRef<HTMLInputElement>(null)
@@ -41,10 +57,10 @@ export default function KnowledgePage() {
   const load = async () => {
     setLoading(true); setError('')
     try {
-      const data = (await api<{ data: Brain }>('/api/platform/brain')).data || {}
+      const [result] = await Promise.all([api<{ data: Brain }>('/api/platform/brain'),loadSources()])
+      const data = result.data || {}
       setBrain(data)
       setDrafts(Object.fromEntries(FIELDS.map((field) => [field.key, asText(data[field.key], field.list)])))
-      await loadSources()
     } catch (exception) { setError(exception instanceof Error ? exception.message : 'Unable to load the AI Brain') }
     finally { setLoading(false) }
   }
@@ -72,11 +88,19 @@ export default function KnowledgePage() {
     finally { setBusy('') }
   }
   const addWebsite = () => {
+    if (sourceKind === 'bigcommerce') {
+      if (!storeHash.trim() || !token.trim() || currency.length !== 3) { toast.error('Enter the store hash, access token and currency'); return }
+      void run('url', async () => {
+        await api('/api/platform/brain/catalogues/bigcommerce', { method: 'POST', body: JSON.stringify({ store_hash: storeHash.trim(), token: token.trim(), currency }) })
+        setToken('')
+      }, 'BigCommerce catalogue imported')
+      return
+    }
     const address = url.trim()
     if (!/^https?:\/\//i.test(address)) { toast.error('Enter a full address starting with https://'); return }
-    run('url', () => api('/api/platform/brain/scrape', { method: 'POST', body: JSON.stringify({ url: address }) }), 'Website added to the knowledge').then(() => setUrl(''))
+    run('url', () => api(sourceKind === 'web' ? '/api/platform/brain/scrape' : `/api/platform/brain/catalogues/${sourceKind}`, { method: 'POST', body: JSON.stringify({ url: address }) }), 'Source added to the knowledge')
   }
-  const uploadPdf = (picked?: File) => {
+  const uploadFile = (picked?: File) => {
     if (!picked) return
     const form = new FormData(); form.append('file', picked)
     run('pdf', () => api('/api/platform/brain/upload', { method: 'POST', body: form }), `${picked.name} added to the knowledge`).finally(() => { if (file.current) file.current.value = '' })
@@ -86,9 +110,12 @@ export default function KnowledgePage() {
     run(source.source_id, () => api(`/api/platform/brain/sources/${encodeURIComponent(source.source_id)}`, { method: 'DELETE' }), 'Source removed')
   }
   const chunks = sources.reduce((total, source) => total + (source.chunks || 0), 0)
+  const olderImports = sources.filter(source => needsImportReview(source, now))
+  const visibleSources = reviewImports ? olderImports : sources
   return <div className="space-y-4">
     <PageHeader title="Knowledge" description="The business facts the AI uses to answer callers and chats. Store data such as products, stock and orders comes live from Shopify." />
     <DataState loading={loading} error={error} onRetry={load}>
+      <KnowledgeReview onPublished={loadSources} />
       <section className="surface-panel rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -106,22 +133,35 @@ export default function KnowledgePage() {
         </div>
       </section>
 
-      <section className="surface-panel mt-4 rounded-2xl p-4 sm:p-5">
+      <section id="sources" className="surface-panel scroll-mt-20 mt-4 rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div><h2 className="text-[15px] font-bold text-slate-950">Sources the AI searches</h2><p className="mt-0.5 text-sm text-slate-600">{sources.length} sources · {chunks} chunks. Removing a source stops calls and chats quoting it immediately.</p></div>
         </div>
         <div className="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
-          <div className="flex min-w-0 gap-2">
-            <input value={url} onChange={(event) => setUrl(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') addWebsite() }} placeholder="https://your-website.com/page" aria-label="Website address" className="min-w-0 flex-1" />
-            <ActionButton disabled={busy === 'url'} onClick={addWebsite} icon={busy === 'url' ? <Spinner /> : <Plus className="h-4 w-4" />}>Add website</ActionButton>
+          <div className="flex min-w-0 flex-wrap gap-2">
+            <select aria-label="Source type" value={sourceKind} onChange={e => setSourceKind(e.target.value)}>
+              <option value="web">Website page</option><option value="woocommerce">WooCommerce store</option><option value="bigcommerce">BigCommerce store</option><option value="product_feed">Product feed</option>
+            </select>
+            {sourceKind === 'bigcommerce' ? <>
+              <input aria-label="BigCommerce store hash" placeholder="Store hash" value={storeHash} onChange={e => setStoreHash(e.target.value)} />
+              <input type="password" autoComplete="off" aria-label="Products read-only access token" placeholder="Products read-only token" value={token} onChange={e => setToken(e.target.value)} />
+              <input aria-label="Store currency code" placeholder="Currency, e.g. USD" maxLength={3} value={currency} onChange={e => setCurrency(e.target.value.toUpperCase())} />
+            </> : <input value={url} onChange={(event) => setUrl(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') addWebsite() }} placeholder={sourceKind === 'woocommerce' ? 'https://your-store.com' : sourceKind === 'product_feed' ? 'https://your-store.com/products.xml' : 'https://your-website.com/page'} aria-label="Source address" className="min-w-0 flex-1" />}
+            <ActionButton disabled={busy === 'url'} onClick={addWebsite} icon={busy === 'url' ? <Spinner /> : <Plus className="h-4 w-4" />}>Import source</ActionButton>
           </div>
           <div>
-            <input ref={file} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(event) => uploadPdf(event.target.files?.[0])} />
-            <ActionButton disabled={busy === 'pdf'} onClick={() => file.current?.click()} icon={busy === 'pdf' ? <Spinner /> : <Upload className="h-4 w-4" />}>Upload PDF</ActionButton>
+            <input ref={file} type="file" accept=".pdf,.csv,.tsv,.xml" className="hidden" onChange={(event) => uploadFile(event.target.files?.[0])} />
+            <ActionButton disabled={busy === 'pdf'} onClick={() => file.current?.click()} icon={busy === 'pdf' ? <Spinner /> : <Upload className="h-4 w-4" />}>Upload file</ActionButton>
           </div>
         </div>
-        {sources.length ? <ul className="mt-4 divide-y divide-[#E9DFFF] overflow-hidden rounded-xl border border-[#E9DFFF]">
-          {sources.map((source) => {
+        <p className="mt-2 text-xs text-slate-600">Import a WooCommerce or BigCommerce catalogue, or a product feed (RSS, Atom, CSV or TSV). Upload a PDF or a UTF-8 catalogue with a title or name per row. Schedule URL imports and save a BigCommerce refresh token in Settings ? Integration refresh. Catalogues support up to 2,000 products and show prices and stock as of the last import.</p>
+        {(reviewImports || sources.some(source => importedCatalogues.has(source.source_type))) && <label className="mt-4 flex items-center gap-2 text-sm font-semibold">
+          <input type="checkbox" checked={reviewImports} onChange={e => setReviewImports(e.target.checked)} />
+          Catalogues needing review ({olderImports.length})
+        </label>}
+        {reviewImports && <p className="mt-1 text-xs text-slate-600">Listed catalogues last imported at least 24 hours ago or missing an import date.</p>}
+        {visibleSources.length ? <ul className="mt-4 divide-y divide-[#E9DFFF] overflow-hidden rounded-xl border border-[#E9DFFF]">
+          {visibleSources.map((source) => {
             const Icon = SOURCE_ICON[source.source_type] || FileText
             const settings = source.source_id === 'brain_settings'
             const working = busy === source.source_id
@@ -130,13 +170,17 @@ export default function KnowledgePage() {
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-semibold text-slate-900" title={source.source_name}>{source.source_name}</span>
                 <span className="block truncate text-xs text-slate-500">{settings ? 'The form above' : source.metadata?.url || source.metadata?.filename || source.source_type} · {source.chunks || 0} chunks{updated(source.updated_at) ? ` · updated ${updated(source.updated_at)}` : ''}</span>
+                {needsImportReview(source, now) && <span className="mt-1 block text-xs font-semibold text-amber-800">
+                  {source.source_type === 'catalogue_file' ? 'Upload an updated export to check prices and stock.' : source.source_type === 'bigcommerce' ? 'Import again with your store token to update prices and stock.' : 'Refresh to check current prices and stock.'}
+                </span>}
               </span>
               {settings ? <span className="text-xs text-slate-500">Edit with the form above</span> : <span className="flex shrink-0 gap-2">
+                {['web', 'woocommerce', 'product_feed'].includes(source.source_type) && <ActionButton disabled={working} onClick={() => run(source.source_id, () => api(`/api/platform/brain/resync/${encodeURIComponent(source.source_id)}`, { method: 'POST' }), 'Source refreshed')}>Refresh</ActionButton>}
                 <ActionButton tone="danger" disabled={working} onClick={() => remove(source)} title={`Remove ${source.source_name}`} icon={<Trash2 className="h-4 w-4" />}>Remove</ActionButton>
               </span>}
             </li>
           })}
-        </ul> : <p className="mt-4 rounded-xl border border-dashed border-[#D8C8FF] bg-[#F8F5FF] px-3 py-4 text-center text-sm text-slate-600">No sources yet. Save the form above, add a website, or upload a PDF.</p>}
+        </ul> : <p className="mt-4 rounded-xl border border-dashed border-[#D8C8FF] bg-[#F8F5FF] px-3 py-4 text-center text-sm text-slate-600">{reviewImports ? 'No listed catalogues need review.' : 'No sources yet. Save the form above, add a website, or upload a PDF.'}</p>}
       </section>
     </DataState>
   </div>

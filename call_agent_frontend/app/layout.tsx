@@ -10,14 +10,14 @@ import { Toaster } from 'react-hot-toast'
 
 export const metadata: Metadata = {
   title: { default: 'RelayDesk', template: '%s · RelayDesk' },
-  description: 'Voice AI, CRM and AI Brain workspace',
+  description: 'Customer conversations, bookings and team operations',
   applicationName: 'RelayDesk',
   manifest: '/manifest.webmanifest',
   appleWebApp: { capable: true, statusBarStyle: 'default', title: 'RelayDesk' },
   icons: { apple: '/icons/relaydesk-180.png' },
 }
 
-export const viewport: Viewport = { themeColor: '#32136B' }
+export const viewport: Viewport = { themeColor: '#201E35' }
 
 export default function RootLayout({
   children,

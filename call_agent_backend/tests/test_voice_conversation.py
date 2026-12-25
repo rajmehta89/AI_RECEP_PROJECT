@@ -1,3 +1,7 @@
+from types import SimpleNamespace
+
+import pytest
+
 from routers import retell_api
 from routers import custom_twilio_voice_api as custom
 
@@ -32,6 +36,47 @@ def test_conversation_knowledge_first_turn_searches_once(monkeypatch):
     # Retell's transcript already contains the current utterance: it must not be counted as an earlier turn.
     retell_api.conversation_knowledge("Hi there.", [{"role": "user", "content": "Hi there."}])
     assert queries == ["Hi there."]
+
+
+@pytest.mark.parametrize("failure", [TimeoutError, ConnectionError])
+def test_slow_or_failed_history_keeps_current_facts(monkeypatch, failure):
+    clock = iter((10.0, 10.4))
+    cancelled = []
+    waits = []
+
+    def unavailable(timeout):
+        waits.append(timeout)
+        raise failure()
+
+    pending = SimpleNamespace(result=unavailable, cancel=lambda: cancelled.append(True))
+    monkeypatch.setattr(retell_api, "_PROMPT_POOL", SimpleNamespace(submit=lambda *args: pending))
+    monkeypatch.setattr(retell_api, "perf_counter", lambda: next(clock))
+    monkeypatch.setattr(retell_api, "_embed_budget_ms", lambda: 600)
+    facts = [{"text": "Pickup is available."}]
+    monkeypatch.setattr(retell_api.brain_service, "retrieve_knowledge", lambda *args, **kwargs: facts)
+    assert retell_api.conversation_knowledge("Can I collect it?", [{"role": "user", "content": "A basin"}]) == facts
+    assert cancelled == [True]
+    assert waits == pytest.approx([0.2])
+
+
+@pytest.mark.parametrize("lookup_failed", [False, True])
+def test_history_can_supply_the_only_available_facts(monkeypatch, lookup_failed):
+    facts = [{"text": "The white basin is in stock."}]
+    waits = []
+
+    def contextual(timeout):
+        waits.append(timeout)
+        return facts
+
+    def current(*args, **kwargs):
+        if lookup_failed:
+            raise ConnectionError()
+        return []
+
+    monkeypatch.setattr(retell_api, "_PROMPT_POOL", SimpleNamespace(submit=lambda *args: SimpleNamespace(result=contextual)))
+    monkeypatch.setattr(retell_api.brain_service, "retrieve_knowledge", current)
+    assert retell_api.conversation_knowledge("And white?", [{"role": "user", "content": "Basin colours?"}]) == facts
+    assert waits == [5]
 
 
 def test_deepgram_url_carries_keyterms(monkeypatch):

@@ -217,7 +217,7 @@ def get_leads(filters: Dict | None = None, limit: int = 50, skip: int = 0, scope
     }
 
 
-def add_lead(lead_data: Dict[str, Any], owner: Optional[str] = None, workspace_id: str = "default"):
+def add_lead(lead_data: Dict[str, Any], owner: Optional[str] = None, workspace_id: str = "default", source: str = "manual"):
     _require_db()
     if not lead_data.get("name") or not lead_data.get("phone"):
         raise HTTPException(status_code=400, detail={"success": False, "error": "Name and phone are required"})
@@ -233,7 +233,7 @@ def add_lead(lead_data: Dict[str, Any], owner: Optional[str] = None, workspace_i
         "notes": lead_data.get("notes", ""),
         "preferred_language": normalize_language(lead_data.get("preferred_language")),
         "status": "new",
-        "source": "manual",
+        "source": source,
         "workspace_id": workspace_id or "default",
         "call_attempts": 0,
         "last_call": None,
@@ -243,7 +243,7 @@ def add_lead(lead_data: Dict[str, Any], owner: Optional[str] = None, workspace_i
     }
     result = mongo_client.leads.insert_one(lead_doc)
     lead_doc["_id"] = str(result.inserted_id)
-    notify_new_lead(lead_doc, workspace_id=workspace_id, source="manual")
+    notify_new_lead(lead_doc, workspace_id=workspace_id, source=source)
     return {"success": True, "data": lead_doc}
 
 
@@ -536,12 +536,48 @@ async def receive_sms_status(request: Request):
     return PlainTextResponse("<Response></Response>", media_type="text/xml")
 
 
+@sms_router.post("/whatsapp/inbound", response_class=PlainTextResponse, dependencies=[Depends(verify_twilio_request)])
 @sms_router.post("/sms/inbound", response_class=PlainTextResponse, dependencies=[Depends(verify_twilio_request)])
 async def receive_inbound_sms(request: Request):
-    """Persist an inbound SMS/MMS reply in the same one-to-one lead timeline."""
+    return await receive_message(request)
+
+
+@sms_router.post("/messaging/{route}", response_class=PlainTextResponse)
+async def workspace_message(route: str, request: Request):
+    from booking_connections import twilio_config
+    from twilio.request_validator import RequestValidator
+    from twilio_security import public_request_url
+    _require_db()
+    account = mongo_client.db.booking_connections.find_one({"route": route}, {"_id":1})
+    if not account:
+        raise HTTPException(404,"Unknown messaging connection")
+    cfg = twilio_config(account["_id"])
+    form = dict(await request.form())
+    signature = request.headers.get("x-twilio-signature", "")
+    if not signature or not cfg.get("auth_token") or not RequestValidator(cfg["auth_token"]).validate(
+        public_request_url(request), form, signature
+    ):
+        raise HTTPException(403, "Invalid Twilio signature")
+    channel = "whatsapp" if str(form.get("From","")).startswith("whatsapp:") else "sms"
+    if (form.get("AccountSid") != cfg.get("account_sid") or not cfg.get(channel)
+        or str(form.get("To","")).removeprefix("whatsapp:") != cfg[channel]):
+        raise HTTPException(403,"Unexpected messaging sender")
+    return await receive_message(request, account["_id"])
+
+
+async def receive_message(request: Request, bound_workspace: str = ""):
+    """Store both sides of a provider conversation, deduplicating Twilio retries."""
+    import asyncio
+    from datetime import timedelta
+    from xml.sax.saxutils import escape
+    from pymongo.errors import DuplicateKeyError
+    from booking_channels import messaging_reply
     _require_db()
     form = dict(await request.form())
     raw_from = str(form.get("From") or "").strip()
+    channel = "whatsapp" if raw_from.startswith("whatsapp:") else "sms"
+    raw_from = raw_from.removeprefix("whatsapp:")
+    sid = str(form.get("MessageSid") or "")
     if not raw_from:
         return PlainTextResponse("<Response></Response>", media_type="text/xml")
     try:
@@ -556,17 +592,29 @@ async def receive_inbound_sms(request: Request):
         {"direction": "outbound", "to": {"$in": [from_number, raw_from]}, **({"from": our_number} if our_number else {})},
         {"workspace_id": 1, "lead_id": 1}, sort=[("created_at", -1)])
     lead = None
+    if bound_workspace and answered and answered.get("workspace_id") != bound_workspace:
+        answered = None
     if answered and ObjectId.is_valid(str(answered.get("lead_id"))):
         lead = mongo_client.leads.find_one({"_id": ObjectId(str(answered["lead_id"]))})
     lead = lead or mongo_client.leads.find_one({"phone": {"$in": [from_number, raw_from]}})
     workspace_id = (answered or {}).get("workspace_id") or (lead or {}).get("workspace_id") or ""
-    resolved_workspace = resolve_inbound_workspace_id()
+    resolved_workspace = bound_workspace or resolve_inbound_workspace_id()
+    if bound_workspace:
+        if lead and (lead.get("workspace_id") or "default") != bound_workspace:
+            raise HTTPException(409,"This number belongs to another workspace")
+        workspace_id = bound_workspace
     if not workspace_id or (workspace_id == "default" and resolved_workspace != "default"):
         workspace_id = resolved_workspace
     if lead and lead.get("workspace_id") != workspace_id:
         mongo_client.leads.update_one({"_id": lead["_id"]}, {"$set": {"workspace_id": workspace_id, "updated_at": utc_now()}})
         lead["workspace_id"] = workspace_id
     now = utc_now()
+    if sid:
+        try:
+            mongo_client.db.booking_events.insert_one({"_id":f"twilio:{workspace_id}:{sid}",
+                "expires":now+timedelta(days=7)})
+        except DuplicateKeyError:
+            return PlainTextResponse("<Response/>",media_type="text/xml")
     if not lead:
         lead = {
             "name": str(form.get("ProfileName") or from_number),
@@ -576,14 +624,14 @@ async def receive_inbound_sms(request: Request):
             "notes": "Created from an inbound SMS.",
             "preferred_language": "en",
             "status": "new",
-            "source": "sms",
+            "source": channel,
             "workspace_id": workspace_id,
             "call_attempts": 0,
             "created_at": now,
             "updated_at": now,
         }
         lead["_id"] = mongo_client.leads.insert_one(lead).inserted_id
-        notify_new_lead(lead, workspace_id=workspace_id, source="sms")
+        notify_new_lead(lead, workspace_id=workspace_id, source=channel)
     lead_id = str(lead["_id"])
     media_urls = [str(form.get(f"MediaUrl{index}") or "").strip() for index in range(4)]
     media_urls = [url for url in media_urls if url]
@@ -597,6 +645,7 @@ async def receive_inbound_sms(request: Request):
         "media_urls": media_urls,
         "media_names": media_names,
         "direction": "inbound",
+        "channel": channel,
         "provider": "twilio",
         "provider_message_id": str(form.get("MessageSid") or ""),
         "status": "received",
@@ -609,6 +658,18 @@ async def receive_inbound_sms(request: Request):
         from routers.calls_api import caller_identity
         key = caller_identity(linked_call.get("phone_number") or "") or key
     realtime.publish("sms", key=key)
+    if (bound_workspace or os.getenv("INBOUND_WORKSPACE_ID") == workspace_id) and form.get("Body") and not form.get("OptOutType"):
+        try:
+            line = await asyncio.to_thread(messaging_reply,workspace_id,channel,lead_id,from_number,
+                                           our_number,str(form["Body"])[:1500],sid)
+            if line:
+                mongo_client.sms_messages.insert_one({"workspace_id":workspace_id,"lead_id":lead_id,
+                    "direction":"outbound","channel":channel,"automated":True,"provider":"twilio",
+                    "from":our_number,"to":from_number,"body":line,"status":"replied","created_at":utc_now()})
+                realtime.publish("sms", key=key, workspace=workspace_id)
+                return PlainTextResponse(f"<Response><Message>{escape(line)}</Message></Response>", media_type="text/xml")
+        except Exception as error:
+            logging.getLogger(__name__).warning("Booking SMS unavailable (%s)", type(error).__name__)
     return PlainTextResponse("<Response></Response>", media_type="text/xml")
 
 

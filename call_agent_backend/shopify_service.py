@@ -50,9 +50,19 @@ SEARCH_STOP_WORDS = {
 
 def normalize_store_domain(value: str) -> str:
     domain = (value or "").strip().lower()
-    domain = re.sub(r"^https?://", "", domain).split("/")[0]
-    if domain and "." not in domain:
+    if not domain:
+        return ""
+    from urllib.parse import urlsplit
+    parsed = urlsplit(domain if "://" in domain else "https://" + domain)
+    if parsed.scheme not in {"http", "https"} or parsed.username or parsed.password or not parsed.hostname:
+        raise ValueError("Use the store's canonical myshopify.com domain")
+    if parsed.port is not None:
+        raise ValueError("Shopify store domains must not include a port")
+    domain = parsed.hostname
+    if "." not in domain:
         domain = f"{domain}.myshopify.com"
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.myshopify\.com", domain):
+        raise ValueError("Use the store's canonical myshopify.com domain")
     return domain
 
 
@@ -262,8 +272,10 @@ class ShopifyService:
         self._catalog_building = threading.Event()
         self._index: tuple = ([], 0.0)  # (products, built at): see catalog_index
         self._index_building = threading.Event()
+        self._index_lock = threading.Lock()
         self._index_vectors: Any = None  # meaning vectors, row for row with the index
-        self._vector_cache: Dict[str, List[float]] = {}  # product text hash -> vector (only changed products are re-embedded)        self._live_products: Dict[str, tuple] = {}  # product id -> (read at, live prices/stock), see _with_live_prices
+        self._vector_cache: Dict[str, List[float]] = {}  # product text hash -> vector (only changed products are re-embedded)
+        self._live_products: Dict[str, tuple] = {}  # product id -> (read at, live prices/stock), see _with_live_prices
         self._live_lock = threading.Lock()
 
     # ------------------------------------------------------------------ connection
@@ -478,7 +490,19 @@ class ShopifyService:
             threading.Thread(target=self._build_index, name="shopify-catalogue-index", daemon=True).start()
         return products
 
+    def refresh_catalog(self) -> None:
+        """Rebuild the catalogue in this server and invalidate cached prices/stock."""
+        with self._index_lock:
+            self._index_building.set()
+            self._read_index(raise_errors=True)
+            with self._live_lock:
+                self._live_products.clear()
+
     def _build_index(self) -> None:
+        with self._index_lock:
+            self._read_index(raise_errors=False)
+
+    def _read_index(self, raise_errors: bool) -> None:
         try:
             started, found, after = time.time(), [], None
             for _ in range(12):  # up to 3,000 products
@@ -499,6 +523,8 @@ class ShopifyService:
             if self.meaning_share > 0:  # vectors only when meaning takes part in the ranking
                 self._embed_index(found)
         except Exception as exc:
+            if raise_errors:
+                raise
             logger.warning("shopify: catalogue index not built: %s", exc)
             self._index = (self._index[0], time.time() - self.INDEX_SECONDS + 120)  # retry in 2 minutes
         finally:

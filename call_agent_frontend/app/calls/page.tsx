@@ -1,4 +1,5 @@
 'use client'
+import { pollVisible } from '@/components/WorkspaceUser'
 
 import { orderedTranscript } from '../../components/transcript'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -130,7 +131,7 @@ export default function CallsPage() {
     const timer = window.setTimeout(() => void load(), 250)
     return () => { window.clearTimeout(timer); listAbort.current?.abort() }
   }, [range, searchTerm, statusFilter, interestFilter, directionFilter, handlingFilter, timeFrom, timeTo])
-  useEffect(() => { const timer = window.setInterval(() => { if (!document.hidden) void load(true) }, 10000); return () => window.clearInterval(timer) }, [range, searchTerm, statusFilter, interestFilter, directionFilter, handlingFilter, timeFrom, timeTo])
+  useEffect(() => { const stopPolling = pollVisible(() => { if (!document.hidden) void load(true) }, 10000); return () => stopPolling() }, [range, searchTerm, statusFilter, interestFilter, directionFilter, handlingFilter, timeFrom, timeTo])
   const leadId = (lead: Lead) => String(lead._id || lead.id || '')
   const initials = (name = '') => name.split(' ').filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || 'L'
   const timeFilteredCalls = useMemo(() => calls.filter((call) => inTimeWindow(call, timeFrom, timeTo)), [calls, timeFrom, timeTo])
@@ -174,8 +175,7 @@ export default function CallsPage() {
   }, [currentCall && detailKey(currentCall), conversationCall && detailKey(conversationCall)])  // eslint-disable-line react-hooks/exhaustive-deps
 
   return <div className="space-y-6">
-    <PageHeader title="Call history" description="Every call by caller: listen to the recording, read the conversation and the AI summary." />
-    <div className="flex justify-end gap-2"><Link href="/settings/account#call-data" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-600 hover:border-[#D8C8FF] hover:text-[#5A2BE6]"><Trash2 className="h-4 w-4" />Clear call data</Link></div>
+    <PageHeader title="Call history" description="Find a caller, listen to recordings and read transcripts or summaries." actions={<Link href="/settings/account#call-data" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-600 hover:border-[#D8C8FF] hover:text-[#5A2BE6]"><Trash2 className="h-4 w-4" />Clear call data</Link>} />
     <section aria-label="Search and filter call history" className="surface-panel rounded-2xl border border-[#E9DFFF] p-4 sm:p-5">
       <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />

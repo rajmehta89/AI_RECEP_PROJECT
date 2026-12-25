@@ -43,7 +43,7 @@ USER = {"_id": "admin1", "role": "admin", "workspace_id": "rj", "password_hash":
 def test_preview_only_counts_call_related_records(reset_db):
     data = data_reset_api.preview_data_reset(USER)["data"]
     assert set(data["counts"]) == set(data_reset_api.LABELS)
-    assert data["total"] == 12
+    assert data["total"] == 2 * len(data_reset_api.LABELS)
     assert all(collection.deleted_query is None for collection in reset_db.values())
 
 
@@ -57,6 +57,7 @@ def test_wrong_confirmation_or_password_cannot_delete(reset_db):
 def test_reset_filters_call_records_and_preserves_other_data(reset_db):
     result = data_reset_api.reset_data(data_reset_api.ResetRequest(confirmation="CLEAR CALL DATA", password="testing-password"), USER)
     assert result["success"] is True
+    assert reset_db["knowledge_reviews"].deleted_query == {}
     assert reset_db["calls"].deleted_query == {}
     assert reset_db["ai_activity"].deleted_query == {"channel": "voice"}
     assert reset_db["leads"].deleted_query == data_reset_api.AUTO_VOICE_LEADS

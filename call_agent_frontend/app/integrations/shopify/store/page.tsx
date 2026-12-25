@@ -48,7 +48,11 @@ export default function StoreDataPage() {
   const [tab, setTab] = useState<Tab>('products')
 
   useEffect(() => {
-    api<{ data: Overview }>('/api/platform/shopify/overview').then((result) => { setOverview(result.data); log('overview', result.data) })
+    api<{data: {connected:boolean}}>('/api/platform/shopify/status').then(async ({data}) => {
+        if (!data?.connected) { setProblem('Connect a Shopify store to see its products, orders and customers.'); return }
+        const result = await api<{data: Overview}>('/api/platform/shopify/overview')
+        setOverview(result.data)
+      })
       .catch((error) => { log('overview failed', error); setProblem(error instanceof Error ? error.message : 'The store did not answer') })
   }, [])
 
@@ -61,9 +65,8 @@ export default function StoreDataPage() {
         {overview?.myshopifyDomain && <a href={`https://${overview.myshopifyDomain}/admin`} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#6C3BFF] px-3.5 text-sm font-semibold text-white shadow-[0_12px_24px_-14px_rgba(108,59,255,.9)] transition hover:bg-[#5A2BE6]">Shopify admin<ArrowUpRight className="h-4 w-4" /></a>}
       </div>} />
 
-    {problem ? <div className="rounded-2xl border border-[#E9DFFF] bg-white p-8 text-center"><p className="text-sm text-slate-600">{problem}</p><Link href="/integrations/shopify" className="mt-4 inline-flex rounded-lg bg-[#6C3BFF] px-4 py-2 text-sm font-semibold text-white">Check the connection</Link></div> : <>
-      {!overview ? <Loader variant="cards" label="Loading store overview" />
-        : <div className="keep-cols grid grid-cols-2 gap-3 xl:grid-cols-4">
+    {!problem && !overview ? <Loader variant="cards" label="Loading store overview"/> : problem ? <div className="rounded-2xl border border-[#E9DFFF] bg-white p-8 text-center"><p className="text-sm text-slate-600">{problem}</p><Link href="/integrations/shopify" className="mt-4 inline-flex rounded-lg bg-[#6C3BFF] px-4 py-2 text-sm font-semibold text-white">Check the connection</Link></div> : <>
+      {overview && <div className="keep-cols grid grid-cols-2 gap-3 xl:grid-cols-4">
           <Stat icon={Package} label="Products" value={count(overview.products)} hint="in the catalogue" />
           <Stat icon={Truck} label="Orders" value={count(overview.orders)} hint="last 60 days (Shopify's limit)" />
           <Stat icon={Users} label="Customers" value={count(overview.customers)} hint="with an account" />

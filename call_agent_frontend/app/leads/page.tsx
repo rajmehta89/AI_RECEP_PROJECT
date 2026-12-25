@@ -1,8 +1,9 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import {useSearchParams, useRouter} from 'next/navigation'
+import { Suspense, useState, useEffect, useRef } from 'react'
 import {
-  Users, Plus, Upload, Phone, Edit, Trash,
+  Users, Plus, Upload, Phone, Edit, Trash, CalendarPlus,
   Download, Filter, Search,
   PhoneCall, CheckCircle, AlertCircle,
   FileText, User, Mail, Building, X, Sparkle, Trophy, UserCheck, List, KanbanSquare
@@ -87,7 +88,10 @@ const toInternationalPhone = (countryCode: string, value: string) => {
   return `${countryCode}${digits.replace(/^0+/, '')}`
 }
 
-export default function LeadsPage() {
+export default function LeadsPage() { return <Suspense><Contacts/></Suspense> }
+function Contacts() {
+  const params = useSearchParams()
+  const router = useRouter()
   const [leads, setLeads] = useState<Lead[]>([])
   const [listTotal, setListTotal] = useState(0)
   const [hasMore, setHasMore] = useState(false)
@@ -95,7 +99,8 @@ export default function LeadsPage() {
   const pagesRef = useRef(1)
   const loadRequest = useRef(0)
   const loadAbort = useRef<AbortController | null>(null)
-  const [view, setView] = useState<'table' | 'board'>('table')
+  const view = params.get('view') === 'board' ? 'board' : 'table'
+  const setView = (mode: string) => router.replace(mode === 'board' ? '/leads?view=board' : '/leads', {scroll:false})
   // Owners: admins pick who owns each lead; team members only see their own (filtered by the backend).
   const [owners, setOwners] = useState<{ id: string; name: string }[]>([])
   const [isAdmin, setIsAdmin] = useState(false)
@@ -129,10 +134,11 @@ export default function LeadsPage() {
   const [showAddForm, setShowAddForm] = useState(false)
   // Links from the sidebar: ?view=board (Funnels) opens the pipeline board, ?new=1 (New → Add a lead) opens the form.
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    if (params.get('view') === 'board') setView('board')
-    if (params.get('new') === '1') setShowAddForm(true)
-  }, [])
+    if (params.get('new') === '1') {
+      setShowAddForm(true)
+      router.replace('/leads', {scroll:false})
+    }
+  }, [params, router])
   const [editingLead, setEditingLead] = useState<Lead | null>(null)
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
@@ -377,7 +383,7 @@ export default function LeadsPage() {
   if (loading) {
     return (
         <div>
-          <PageHeader title="Leads" description="Every caller becomes a lead automatically. Track where each one is, who owns it, and jump to their conversation." />
+          <PageHeader title={view==='board' ? 'Pipeline' : 'Contacts'} description="Every caller becomes a lead automatically. Track where each one is, who owns it, and jump to their conversation." />
           <Loader label="Loading leads" />
         </div>
     )
@@ -386,7 +392,7 @@ export default function LeadsPage() {
   return (
       <div>
         <input type="file" ref={fileInputRef} onChange={handleCSVUpload} accept=".csv" className="hidden" />
-        <PageHeader title="Leads" description="Every caller becomes a lead automatically. Track where each one is, who owns it, and jump to their conversation."
+        <PageHeader title={view==='board' ? 'Pipeline' : 'Contacts'} description="Every caller becomes a lead automatically. Track where each one is, who owns it, and jump to their conversation."
           actions={<>
             <button type="button" onClick={() => fileInputRef.current?.click()} disabled={uploading} title="CSV columns: name,phone,email,company,notes (name and phone required)" className="inline-flex h-10 items-center gap-2 rounded-xl border border-[#E9DFFF] bg-white px-4 text-sm font-semibold text-slate-700 transition hover:border-[#6C3BFF] disabled:opacity-60">{uploading ? <Spinner /> : <Upload className="h-4 w-4" />}{uploading ? 'Uploading…' : 'Import CSV'}</button>
             <button type="button" onClick={() => setShowAddForm(true)} className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#6C3BFF] px-4 text-sm font-semibold text-white shadow-[0_12px_24px_-14px_rgba(150,77,234,.9)] transition hover:bg-[#5A2BE6]"><Plus className="h-4 w-4" />Add lead</button>
@@ -475,6 +481,11 @@ export default function LeadsPage() {
                     </td>
                     <td className="px-4 py-2">
                       <div className="flex items-center space-x-2">
+                        <Link href="/bookings?new=1" title="New booking" aria-label={`Book for ${lead.name}`}
+                          onClick={()=>sessionStorage.setItem('booking_contact',JSON.stringify({name:lead.name,phone:lead.phone,email:lead.email}))}
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#E9DFFF] bg-white text-[#6C3BFF] hover:bg-[#F8F5FF]">
+                          <CalendarPlus className="h-4 w-4"/>
+                        </Link>
                         <button
                             onClick={() => setEditingLead(lead)}
                             className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#E9DFFF] bg-white text-[#6C3BFF] transition hover:border-[#6C3BFF] hover:bg-[#F8F5FF]"

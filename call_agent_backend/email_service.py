@@ -23,13 +23,16 @@ class EmailService:
         body = f"Hi {name},\n\nFinish creating your {workspace_name} account by opening this secure link:\n\n{verification_url}\n\nThis link expires in 15 minutes and works only once. If you did not create this account, you can ignore this email."
         return self.send(recipient, subject, body)
 
-    def send(self, recipient: str, subject: str, body: str) -> bool:
+    def send(self, recipient: str, subject: str, body: str, *, reply_to: str | None = None) -> bool:
         if not self.configured:
             return False
         message = EmailMessage()
         message["From"] = self._setting("FROM")
         message["To"] = recipient
         message["Subject"] = subject
+        if reply_to:
+            message["Reply-To"] = reply_to
+            message["Auto-Submitted"] = "auto-replied"
         message.set_content(body)
         host = self._setting("HOST")
         port = int(self._setting("PORT") or "587")

@@ -33,7 +33,7 @@ def public_destination(url: str) -> tuple:
     return parsed, port, addresses[0][4][0]
 
 
-def fetch_public_text(url: str) -> str:
+def fetch_public_text(url: str, accepted_types=("text/html", "text/plain", "application/xhtml+xml")) -> str:
     for redirect in range(MAX_REDIRECTS + 1):
         parsed, port, address = public_destination(url)
         connection_type = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
@@ -55,8 +55,8 @@ def fetch_public_text(url: str) -> str:
             if response.status >= 400:
                 raise ValueError(f"The website returned HTTP {response.status}")
             content_type = response.getheader("Content-Type", "").lower()
-            if content_type and not any(value in content_type for value in ("text/html", "text/plain", "application/xhtml+xml")):
-                raise ValueError("The website must return HTML or plain text")
+            if content_type and content_type.split(";", 1)[0].strip() not in accepted_types:
+                raise ValueError("The address returned an unsupported content type")
             if response.getheader("Content-Encoding", "identity").lower() not in {"", "identity"}:
                 raise ValueError("Compressed website responses are not supported")
             content = response.read(MAX_WEBSITE_BYTES + 1)

@@ -1,4 +1,5 @@
 'use client'
+import { useWorkspaceUser } from '@/components/WorkspaceUser'
 
 import Link from 'next/link'
 import { FormEvent, useCallback, useEffect, useState } from 'react'
@@ -22,8 +23,9 @@ const shortDate = (value?: string) => { const date = new Date(value || ''); retu
 
 export default function TeamSettingsPage() {
   const [rows, setRows] = useState<Row[]>([])
-  const [me, setMe] = useState('')
-  const [canManage, setCanManage] = useState(false)
+  const {user,can} = useWorkspaceUser()
+  const me = user.id
+  const canManage = can('manage_team')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [form, setForm] = useState({ name: '', email: '', role: 'agent' })
@@ -35,10 +37,8 @@ export default function TeamSettingsPage() {
     setLoading(true); setError('')
     log('loading team')
     try {
-      const [team, profile] = await Promise.all([api('/api/platform/team'), api('/api/auth/me')])
-      setRows(team.data || []); setMe(profile.data?.id || '')
-      const permissions = ['owner', 'admin'].includes(String(profile.data?.role || '').toLowerCase()) ? ['*'] : (profile.data?.permissions || [])
-      setCanManage(permissions.includes('*') || permissions.includes('manage_team'))
+      const team = await api('/api/platform/team')
+      setRows(team.data || [])
       log(`team loaded: ${team.data?.length || 0} rows`)
     } catch (err) { log('team load failed', err); setError(userFacingError(err)) } finally { setLoading(false) }
   }, [])
@@ -71,7 +71,7 @@ export default function TeamSettingsPage() {
   const pending = rows.filter((row) => row.member_type === 'invitation')
 
   return <div className="space-y-6">
-    <PageHeader title="Team" description="See everyone in this workspace. Admins can invite people, manage access, and review workload." actions={canManage ? <Link href="/settings/team/performance" className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#6C3BFF] px-4 text-sm font-semibold text-white shadow-[0_12px_24px_-14px_rgba(150,77,234,.9)] hover:bg-[#5A2BE6]"><BarChart3 className="h-4 w-4" />Performance</Link> : undefined} />
+    <PageHeader title="Team members" description="See everyone in this workspace. Admins can invite people, manage access, and review workload." actions={canManage ? <Link href="/settings/team/performance" className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#6C3BFF] px-4 text-sm font-semibold text-white shadow-[0_12px_24px_-14px_rgba(150,77,234,.9)] hover:bg-[#5A2BE6]"><BarChart3 className="h-4 w-4" />Performance</Link> : undefined} />
 
     {canManage ? <section className="surface-panel p-5">
       <div className="flex items-center gap-2 text-sm font-bold text-slate-900"><MailPlus className="h-4 w-4 text-[#6C3BFF]" />Invite a teammate</div>

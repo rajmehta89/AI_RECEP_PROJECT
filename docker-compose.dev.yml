@@ -1,0 +1,9 @@
+services:
+  frontend:
+    command: ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]
+    environment:
+      WATCHPACK_POLLING: "true"
+    volumes:
+      - ./call_agent_frontend/app:/app/app:ro
+      - ./call_agent_frontend/components:/app/components:ro
+      - ./call_agent_frontend/public:/app/public:ro

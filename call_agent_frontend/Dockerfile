@@ -13,6 +13,10 @@ COPY package.json package-lock.json ./
 # Install dependencies
 RUN npm ci
 
+ARG NEXT_PUBLIC_LOCAL_CRM=false
+ENV NEXT_PUBLIC_LOCAL_CRM=${NEXT_PUBLIC_LOCAL_CRM}
+ENV NEXT_TELEMETRY_DISABLED=1
+
 # Copy the rest of the project
 COPY . .
 

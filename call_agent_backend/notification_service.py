@@ -126,6 +126,8 @@ def notify_new_lead(lead: Dict[str, Any], *, workspace_id: Optional[str] = None,
     if not lead_id:
         return 0
     workspace = str(workspace_id or lead.get("workspace_id") or resolve_inbound_workspace_id())
+    from integration_hub import enqueue_lead
+    enqueue_lead(lead, workspace, source)
     name = str(lead.get("name") or "New caller").strip()[:120]
     phone = str(lead.get("phone") or "").strip()[:60]
     email = str(lead.get("email") or "").strip()[:180]

@@ -29,7 +29,8 @@ from resource_scopes import lead_scope, call_scope, phone_scope, intersect
 from shopify_service import shopify_service
 from ai_services import AIServices
 from campaign_registry import CAMPAIGN_TYPES, create_campaign, delete_campaign, get_campaigns, update_campaign
-from routers.inbox_api import _thread_key
+from routers.inbox_api import _thread_key, notification_link
+from timeutil import utc_now
 import logging
 
 logger = logging.getLogger(__name__)
@@ -199,7 +200,7 @@ def audit_logs(limit: int = Query(100, ge=1, le=500)):
 
 
 @router.get("/notifications")
-def notifications(unread_only: bool = False, user: Dict[str, Any] = Depends(require_user)):
+def notifications(unread_only: bool = False, user: Dict[str, Any] = Depends(require_user), include_callback: bool = False):
     _require_db()
     query: Dict[str, Any] = {"read": False} if unread_only else {}
     personal_channels = ["inbox", "lead"]
@@ -220,7 +221,19 @@ def notifications(unread_only: bool = False, user: Dict[str, Any] = Depends(requ
             ]},
         ]}
         query = {"$and": [query, access]} if query else access
-    return {"success": True, "data": _serialize(list(mongo_client.notifications.find(query).sort("created_at", -1).limit(100)))}
+    response = {"success": True, "data": _serialize(list(mongo_client.notifications.find(query).sort("created_at", -1).limit(100)))}
+    if include_callback:
+        now = utc_now()
+        owner = str(user["_id"])
+        upcoming = mongo_client.inbox_threads.find_one(
+            {"assigned_to": owner, "callback.status": "scheduled",
+             "workspace_id": {"$in": [user.get("workspace_id", "default"), None]},
+             "callback.due_at": {"$gte": now, "$lte": now + timedelta(minutes=10)}},
+            {"callback.due_at": 1, "callback_revision": 1}, sort=[("callback.due_at", 1), ("_id", 1)])
+        if upcoming and has_permission(user, "handle_conversations"):
+            response["next_callback"] = _serialize({"key": upcoming["_id"], "due_at": upcoming["callback"]["due_at"],
+                "revision": upcoming.get("callback_revision", 0), "link": notification_link("callback", upcoming["_id"])})
+    return response
 
 
 @router.post("/notifications/{notification_id}/read")
@@ -360,14 +373,20 @@ def update_brain(payload: ValuePayload):
 async def upload_brain_source(file: UploadFile = File(...)):
     if not file.filename:
         raise HTTPException(status_code=400, detail="A file is required")
-    content = await file.read()
+    content = await file.read(25 * 1024 * 1024 + 1)
     if len(content) > 25 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Files must be 25 MB or smaller")
     suffix = os.path.splitext(file.filename)[1].lower()
-    if suffix != ".pdf":
-        raise HTTPException(status_code=400, detail="Only PDF uploads are supported")
+    if suffix not in {".pdf", ".csv", ".tsv", ".xml"}:
+        raise HTTPException(status_code=400, detail="Choose a PDF or a CSV, TSV or XML product catalogue")
+    if suffix != ".pdf" and len(content) > 4 * 1024 * 1024:
+        raise HTTPException(413, "Product catalogues must be 4 MB or smaller")
     try:
-        result = await __import__("asyncio").to_thread(brain_service.ingest_pdf, content, file.filename)
+        if suffix == ".pdf":
+            result = await __import__("asyncio").to_thread(brain_service.ingest_pdf, content, file.filename)
+        else:
+            from catalogue_import import import_catalogue
+            result = await __import__("asyncio").to_thread(import_catalogue, brain_service, "catalogue_file", file.filename, content)
         return {"success": True, "data": result}
     except Exception as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -381,6 +400,30 @@ def scrape_brain_source(payload: BrainUrlPayload):
         return {"success": True, "data": brain_service.ingest_url(payload.url)}
     except Exception as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class BigCommerceCatalogue(BaseModel):
+    store_hash: str = Field(min_length=2, max_length=50)
+    token: str = Field(min_length=1, max_length=500)
+    currency: str = Field(min_length=3, max_length=3)
+
+
+@router.post("/brain/catalogues/bigcommerce", dependencies=[Depends(require_permission("manage_data"))])
+def import_bigcommerce_catalogue(payload: BigCommerceCatalogue):
+    from catalogue_import import import_bigcommerce
+    try:
+        return {"success": True, "data": import_bigcommerce(brain_service, payload.store_hash, payload.token, payload.currency.upper())}
+    except Exception as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+
+
+@router.post("/brain/catalogues/{kind}", dependencies=[Depends(require_permission("manage_data"))])
+def import_store_catalogue(kind: str, payload: BrainUrlPayload):
+    from catalogue_import import import_catalogue
+    try:
+        return {"success": True, "data": import_catalogue(brain_service, kind, payload.url.strip())}
+    except Exception as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
 
 
 @router.post("/brain/shopify", dependencies=[Depends(require_permission("manage_data"))])

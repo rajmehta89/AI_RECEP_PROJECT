@@ -43,7 +43,7 @@ from timeutil import api_time
 # Stored datetimes are UTC (timeutil.utc_now); send them with "Z" so every browser shows its own local time.
 fastapi.encoders.ENCODERS_BY_TYPE[datetime] = api_time
 
-from routers import auth_api, call_forwarding_api, calls_api, config_api, custom_twilio_voice_api, data_reset_api, inbox_api, overview_api, platform_api, retell_api, shopify_api, transfer_api, twilio_api, voice_provider_api
+from routers import integrations_api, integration_refresh, operations_api, knowledge_review_api, auth_api, call_forwarding_api, calls_api, config_api, custom_twilio_voice_api, data_reset_api, inbox_api, overview_api, platform_api, retell_api, shopify_api, transfer_api, twilio_api, voice_provider_api
 from routers.leads_api_mongo import public_router as leads_public_router, router as leads_router, sms_router
 import realtime
 
@@ -150,6 +150,10 @@ app.include_router(calls_api.router)
 app.include_router(inbox_api.router)
 app.include_router(overview_api.router)
 app.include_router(platform_api.router)
+app.include_router(knowledge_review_api.router)
+app.include_router(integration_refresh.router)
+app.include_router(integrations_api.router)
+app.include_router(operations_api.router)
 app.include_router(data_reset_api.router)
 app.include_router(shopify_api.router)
 app.include_router(shopify_api.public_router)
@@ -163,6 +167,46 @@ app.include_router(leads_public_router)
 app.include_router(sms_router)
 app.include_router(voice_provider_api.router)
 app.include_router(realtime.router)
+
+from routers import bookings, intents
+from booking_connections import router as booking_connections_router
+app.include_router(bookings.router)
+app.include_router(intents.router)
+app.include_router(booking_connections_router)
+from booking_mail import router as booking_mail_router
+app.include_router(booking_mail_router)
+
+
+@app.on_event("startup")
+async def start_bookings():
+    await bookings.start_worker(app)
+
+
+@app.on_event("shutdown")
+async def stop_bookings():
+    task = getattr(app.state, "booking_task", None)
+    if task:
+        task.cancel()
+
+
+@app.on_event("startup")
+async def start_operations_workers():
+    import asyncio
+    import integration_hub
+    app.state.operations_workers = [
+        asyncio.create_task(integration_refresh.worker(integration_refresh.tick, 5)),
+        asyncio.create_task(integration_refresh.worker(integration_hub.tick, 5)),
+        asyncio.create_task(integration_refresh.worker(operations_api.remind_callbacks, 20)),
+    ]
+
+
+@app.on_event("shutdown")
+async def stop_operations_workers():
+    import asyncio
+    tasks = getattr(app.state, "operations_workers", [])
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @app.on_event("startup")

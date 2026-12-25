@@ -1,10 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="8" fill="#964dea"/>
-  <g transform="translate(4 4)" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/>
-    <path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/>
-    <circle cx="12" cy="12" r="2"/>
-    <path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/>
-    <path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
+  <title>RelayDesk</title>
+  <defs>
+    <linearGradient id="violet" x1="8" y1="0" x2="53" y2="64" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#966AFF"/>
+      <stop offset="1" stop-color="#5826D7"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="17" fill="url(#violet)"/>
+  <path fill="#fff" fill-rule="evenodd" d="M13 23c0-6.08 4.92-11 11-11h10a14 14 0 0 1 0 28H24L13 51V23Zm10 0v8h11a5 5 0 0 0 0-10h-9a2 2 0 0 0-2 2Z"/>
+  <path d="m31 41 9 9 14-16" stroke="url(#violet)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="m31 41 9 9 14-16" stroke="#87F5D5" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

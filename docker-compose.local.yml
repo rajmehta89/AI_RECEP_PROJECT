@@ -1,0 +1,88 @@
+name: inbound_call_crm_local
+
+services:
+  mongo:
+    image: mongo:7
+    command: ["mongod", "--replSet", "crmLocal", "--bind_ip_all", "--oplogSize", "128"]
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      # A local primary supports the atomic updates used when replacing knowledge sources.
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - |
+          try { rs.status() } catch (error) {
+            if (error.code !== 94) throw error;
+            rs.initiate({_id: 'crmLocal', members: [{_id: 0, host: 'mongo:27017'}]});
+          }
+          quit(db.hello().isWritablePrimary ? 0 : 1)
+      start_period: 15s
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  mailpit:
+    image: public.ecr.aws/supabase/mailpit:v1.31.3
+    environment:
+      MP_ALLOWED_HOSTS: "localhost,127.0.0.1,mailpit"
+      MP_MAX_MESSAGES: "200"
+      MP_MAX_AGE: 1d
+    ports:
+      - "127.0.0.1:8026:8025"
+    restart: unless-stopped
+
+  backend:
+    build: ./call_agent_backend
+    env_file: ./.crm-local/backend.env
+    environment:
+      MONGO_URI: mongodb://mongo:27017
+      MONGO_DB: inbound_call_crm_local
+      CORS_ORIGINS: http://localhost:3011,http://127.0.0.1:3011
+      FRONTEND_ORIGIN: http://localhost:3011
+      WORKSPACE_NAME: Local CRM
+      BOOKING_LOCAL_MAIL: "true"
+      EMAIL_CAMPAIGN_WORKER: "false"
+      MEANING_TRANSLATION: "false"
+      KEEP_WARM_SECONDS: "0"
+    ports:
+      - "127.0.0.1:8001:8000"
+    volumes:
+      - backend_media:/app/media
+      - ./call_agent_backend/.cache/fastembed:/app/.cache/fastembed
+    depends_on:
+      mailpit:
+        condition: service_started
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 15s
+      timeout: 6s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./call_agent_frontend
+      args:
+        NEXT_PUBLIC_CALL_API_URL: http://localhost:8001
+        NEXT_PUBLIC_LOCAL_CRM: "true"
+    environment:
+      NEXT_PUBLIC_CALL_API_URL: http://localhost:8001
+      NEXT_PUBLIC_LOCAL_CRM: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+    ports:
+      - "127.0.0.1:3011:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  mongo_data:
+  backend_media:

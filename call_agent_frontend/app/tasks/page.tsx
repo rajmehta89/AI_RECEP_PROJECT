@@ -1,5 +1,6 @@
 'use client'
 
+import { CallbackQueue } from '@/components/Callbacks'
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, LayoutGrid, ListChecks, Sparkles, Table2, UserRound } from 'lucide-react'
@@ -53,10 +54,13 @@ export default function TasksPage() {
   return <div className="space-y-4">
     <PageHeader title="Tasks" description="Conversations where the team has something to do, sorted by status. The AI files each call here from what the caller asked for." icon={ListChecks}
       actions={<div className="flex flex-wrap items-center gap-2">
+        <Link href="/tasks/requests" className="action-button action-button-neutral inline-flex items-center gap-2 px-3 font-semibold"><Sparkles size={15} />Team requests</Link>
+        <Link className="action-button action-button-neutral px-3 font-semibold" href="/tasks/handover">Shift handover</Link>
         <DayRangeMenu value={range} onChange={setRange} className="w-44" />
         <div className="flex rounded-xl bg-[#F1EBFF] p-1 text-xs font-semibold" role="group" aria-label="Task assignment filter">{[false, true].map((mine) => <button key={String(mine)} type="button" onClick={() => setOnlyMine(mine)} aria-pressed={onlyMine === mine} className={`h-8 rounded-lg px-3 transition ${onlyMine === mine ? 'bg-white text-[#5A2BE6] shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>{mine ? 'Assigned to me' : 'All tasks'}</button>)}</div>
         <div className="flex rounded-xl bg-[#F1EBFF] p-1 text-xs font-semibold" role="group" aria-label="Task view">{([{ id: 'cards', label: 'Cards', Icon: LayoutGrid }, { id: 'table', label: 'Table', Icon: Table2 }] as const).map(({ id, label, Icon }) => <button key={id} type="button" onClick={() => setView(id)} aria-pressed={view === id} className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 transition ${view === id ? 'bg-white text-[#5A2BE6] shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}><Icon className="h-3.5 w-3.5" />{label}</button>)}</div>
       </div>} />
+    <CallbackQueue key={String(onlyMine)} mine={onlyMine} />
     <DataState loading={loading} error={error} onRetry={load}>
       {total === 0 ? <div className="surface-panel rounded-2xl p-6"><EmptyHint text={range.id !== 'any' ? `No tasks filed ${range.id === 'date' ? `on ${rangeLabel(range)}` : rangeLabel(range).toLowerCase()}${onlyMine ? ' for you' : ''}. Pick another day or clear the filter.` : onlyMine ? 'Nothing assigned to you needs action right now.' : 'No open tasks. Calls asking for a callback, a time, a follow-up, a service or a payment appear here.'} /></div>
         : view === 'cards' ? <div className="grid gap-4 xl:grid-cols-2">{TASK_STAGES.map((stage) => {

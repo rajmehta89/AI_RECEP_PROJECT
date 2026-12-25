@@ -2,6 +2,7 @@
 
 import { AlertTriangle, CalendarDays, Check, CheckCircle2, Download, Loader2, LucideIcon, PhoneIncoming, PhoneMissed, Search, SlidersHorizontal, Timer, Users, X } from 'lucide-react'
 import { ReactNode } from 'react'
+import { loginPath } from './landingPage'
 import { Skeleton, Stat } from './premium'
 
 export const API_BASE = process.env.NEXT_PUBLIC_CALL_API_URL || 'http://127.0.0.1:8000'
@@ -40,12 +41,12 @@ export function userFacingError(error: unknown, fallback = 'Something went wrong
   return message
 }
 
-const PUBLIC_PAGES = ['/login', '/signup', '/verify-email', '/invite/accept']
+const PUBLIC_PAGES = ['/login', '/signup', '/verify-email', '/invite/accept', '/reserve/']
 
 function signOutIfUnauthorized(status: number) {
   if (status === 401 && typeof window !== 'undefined' && !PUBLIC_PAGES.some((route) => window.location.pathname.startsWith(route))) {
     window.localStorage.removeItem('agentflow_token')
-    window.location.href = '/login'
+    window.location.href = loginPath()
   }
 }
 

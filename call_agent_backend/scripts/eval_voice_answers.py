@@ -32,7 +32,7 @@ from brain_service import brain_service  # noqa: E402
 from routers.retell_api import _max_response_tokens, _system_prompt, configure_voice_services, voice_temperature, voice_turn_reminder  # noqa: E402
 from routers.shopify_api import _apply_saved_shopify_config  # noqa: E402
 from shopify_service import shopify_service as shop  # noqa: E402
-from voice_eval import Case, judge  # noqa: E402
+from voice_eval import Case, evaluate_voice_case as ask  # noqa: E402
 
 TEAM = ["team", "confirm", "check", "get back", "follow up", "find out", "look into"]
 
@@ -138,24 +138,6 @@ def build_cases() -> list:
     cases.append(Case("store address", "Where is your store?", "general", must=["Campbellfield"]))
     cases.append(Case("store phone", "What's your phone number?", "general", must_any=["2221 3831", "0422213831", "04 2221 3831"]))
     return cases
-
-
-def ask(services: AIServices, model: str, case: Case) -> dict:
-    started = time.perf_counter()
-    system = _system_prompt(case.question, case.phone, "", case.earlier, True)
-    prompt_ms = (time.perf_counter() - started) * 1000
-    reminder = voice_turn_reminder()
-    messages = [{"role": "system", "content": system}, *case.earlier, {"role": "user", "content": case.question}] + ([{"role": "system", "content": reminder}] if reminder else [])
-    asked, first, answer = time.perf_counter(), None, ""
-    for delta in services.stream_chat_completion(messages, _max_response_tokens(model), voice_temperature(), 1.0, model=model):
-        if first is None and delta.strip():
-            first = time.perf_counter()
-        answer += delta
-    done = time.perf_counter()
-    sources = " ".join([system, *(item["content"] for item in case.earlier), case.question])
-    verdict = judge(case, answer, sources)
-    return {"case": case.name, "kind": case.kind, "model": model, "question": case.question, "answer": answer.strip(), **verdict,
-            "prompt_ms": round(prompt_ms), "first_words_ms": round(((first or done) - asked) * 1000), "total_ms": round((done - asked) * 1000)}
 
 
 def main() -> None:

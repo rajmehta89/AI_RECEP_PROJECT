@@ -39,6 +39,12 @@ def _summarize(calls) -> dict:
         if call.get("lead_id") and (not row.get("lead_at") or _utc(_when(call)) >= row["lead_at"]):
             row["lead_id"] = call["lead_id"]
             row["lead_at"] = _utc(_when(call))
+        failed_transfer = str(call.get("transfer_status") or "").lower() in {"no-answer", "no_answer", "busy", "failed", "canceled", "cancelled"} and not call.get("transfer_succeeded")
+        if (failed_transfer or call.get("human_callback_requested") or call.get("transfer_destination") == "Callback queue") and not call.get("transfer_succeeded"):
+            request = (_utc(_when(call)), str(call["_id"]))
+            if not row.get("callback_request_id") or request > (row["callback_request_at"], row["callback_request_id"]):
+                row["callback_request_at"], row["callback_request_id"] = request
+                row["failed_transfer"] = failed_transfer
         if _is_live(call):
             until = _utc(call["updated_at"]) + LIVE_WINDOW
             row["live_until"] = max(row["live_until"], until) if row["live_until"] else until

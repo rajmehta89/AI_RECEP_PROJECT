@@ -1,5 +1,6 @@
 'use client'
 
+import FlagQuestion from '@/components/FlagQuestion'
 import { orderedTranscript } from '../../../../components/transcript'
 import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'next/navigation'
@@ -94,7 +95,7 @@ export default function CallDetail() {
           <section className="surface-panel rounded-2xl p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-semibold text-slate-900">Full transcript</h2>
+                <h2 id="transcript" className="scroll-mt-20 font-semibold text-slate-900">Full transcript</h2>
                 <p className="mt-1 text-sm text-slate-500">AI conversation and human handoff when transcription is available.</p>
               </div>
               <div className="flex gap-2">
@@ -111,6 +112,7 @@ export default function CallDetail() {
                 return <article key={`${item.timestamp}-${index}`} className={`rounded-2xl p-4 ${caller ? 'bg-white/[.045]' : 'bg-[#6C3BFF]/[.08]'}`}>
                   <div className="flex items-center justify-between gap-3 text-[11px] font-medium uppercase tracking-[0.12em] text-slate-500"><span>{caller ? 'Caller' : item.type === 'human_agent' ? 'Human agent' : 'AI agent'}</span><span>{item.timestamp ? new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</span></div>
                   <p className="mt-2 text-sm leading-6 text-slate-100">{item.content}</p>
+                  {caller && <FlagQuestion callId={id} text={item.content} />}
                 </article>
               }) : <div className="rounded-2xl bg-white/[.035] px-5 py-10 text-center text-sm text-slate-400">No transcript has arrived yet. Retell sends the final transcript after the call has ended.</div>}
             </div>

@@ -1,4 +1,5 @@
 'use client'
+import { useWorkspaceUser } from '@/components/WorkspaceUser'
 
 import { useEffect, useMemo, useState } from 'react'
 import { BellRing, Check, PhoneForwarded, PhoneOff, Plus, Save, Trash2, UserRound, Users } from 'lucide-react'
@@ -28,21 +29,19 @@ const DEFAULT_LANGUAGES: LanguageOption[] = [
 export default function CallForwardingPage() {
   const [saved, setSaved] = useState<Settings | null>(null)
   const [form, setForm] = useState<Settings | null>(null)
-  const [canEdit, setCanEdit] = useState(false)
+  const canEdit = useWorkspaceUser().can('manage_team')
   const [languages, setLanguages] = useState<LanguageOption[]>(DEFAULT_LANGUAGES)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
   const load = () => {
     setError('')
-    Promise.all([api<any>('/api/call-forwarding'), api<any>('/api/auth/me')]).then(([result, me]) => {
+    api<any>('/api/call-forwarding').then((result) => {
       const data: Settings = result.data
       setSaved(data); setForm({ ...data, agents: data.agents.length ? data.agents : [blankAgent()] })
       api<any>('/api/voice-providers/languages').then((languageResult) => {
         setLanguages((languageResult.data?.languages || DEFAULT_LANGUAGES).filter((language: LanguageOption) => language.enabled))
       }).catch(() => { /* Language-management permission is separate; keep the safe built-in list for team managers. */ })
-      const permissions = ['owner', 'admin'].includes(String(me.data?.role || '').toLowerCase()) ? ['*'] : (me.data?.permissions || [])
-      setCanEdit(permissions.includes('*') || permissions.includes('manage_team'))
     }).catch((err) => setError(userFacingError(err)))
   }
   useEffect(() => { load() }, [])

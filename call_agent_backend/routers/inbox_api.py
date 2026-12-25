@@ -52,7 +52,7 @@ FAILED_STATUSES = {"failed", "busy", "no-answer", "no_answer", "canceled", "canc
 # A call still marked in progress after this long ended without a final save (e.g. the server restarted).
 LIVE_WINDOW = timedelta(minutes=3)
 LIST_FIELDS = {"phone_number": 1, "lead_id": 1, "status": 1, "call_date": 1, "created_at": 1, "updated_at": 1, "call_summary": 1, "human_summary": 1,
-               "provider": 1, "channel_type": 1, "call_session_id": 1, "messages": {"$slice": -1}, "ai_responses": {"$slice": -1}}
+               "transfer_status": 1, "human_callback_requested": 1, "transfer_destination": 1, "transfer_succeeded": 1, "provider": 1, "channel_type": 1, "call_session_id": 1, "messages": {"$slice": -1}, "ai_responses": {"$slice": -1}}
 
 
 def _full_call_summary(call: Dict[str, Any]) -> str:
@@ -75,6 +75,26 @@ class AssignPayload(BaseModel):
 
 class StagePayload(BaseModel):
     stage: str
+
+
+class CallbackPayload(BaseModel):
+    action: str
+    due_at: Optional[datetime] = None
+    revision: int = Field(ge=0)
+    request_id: Optional[str] = None
+
+
+def _callback(state):
+    saved = state.get("callback") or {}
+    cache = state.get("call_summary_cache") or {}
+    request_id = cache.get("callback_request_id")
+    status = saved.get("status")
+    closed = state.get("closed_at")
+    if request_id and request_id != saved.get("request_id") and status != "scheduled":
+        if not closed or cache["callback_request_at"] > _utc(closed):
+            status = "needs_time"
+    return {**saved, "failed_transfer": bool(cache.get("failed_transfer")), "requested_at": cache.get("callback_request_at"), "status": status, "request_id": request_id, "revision": state.get("callback_revision", 0),
+            "due_at": None if status == "needs_time" else saved.get("due_at")}
 
 
 class ClosePayload(BaseModel):
@@ -295,7 +315,9 @@ def _build_threads() -> List[Dict[str, Any]]:
         last_at = _utc(_when(latest))
         closed_at = state.get("closed_at")
         threads.append({
-            "key": key, "name": _display_name(key, lead, owners), "phone": display_phone,
+            "callback_completed_with_time": state.get("callback_completed_with_time", 0),
+            "callback_completed_on_time": state.get("callback_completed_on_time", 0),
+            "callback": _callback(state), "key": key, "name": _display_name(key, lead, owners), "phone": display_phone,
             # Closing lasts until the caller calls again (a newer call reopens it), like Podium.
             "closed": isinstance(closed_at, datetime) and last_at <= _utc(closed_at), "closed_by_name": state.get("closed_by_name"),
             "last_at": last_at, "preview": last_line or _full_call_summary(latest), "summary": _full_call_summary(latest),
@@ -574,6 +596,85 @@ def close_conversation(key: str, payload: ClosePayload, user: Dict[str, Any] = D
     _notify_team_operation(user, "team_operation", operation_title, operation_message, key)
     realtime.publish("close", key=key, workspace=user.get("workspace_id", "default"))
     logger.info("inbox: %s %s thread %s", user.get("email"), "closed" if payload.closed else "reopened", key)
+    return {"success": True}
+
+
+@router.get("/callbacks")
+def callbacks(mine: bool = False, since: str = "", until: str = "", after: str = "", limit: int = Query(100, ge=1, le=200),
+              user: Dict[str, Any] = Depends(require_user), needs_time: bool = False, failed_transfer: bool = False):
+    _require_db()
+    start, end = _when_param(since, "since"), _when_param(until, "until")
+    rows = []
+    completed = on_time = 0
+    for thread in _threads():
+        if mine and thread.get("assigned_to") != _user_id(user):
+            continue
+        completed += thread.get("callback_completed_with_time", 0)
+        on_time += thread.get("callback_completed_on_time", 0)
+        cb = thread["callback"]
+        if cb["status"] not in {"needs_time", "scheduled"}:
+            continue
+        if failed_transfer and not cb.get("failed_transfer"):
+            continue
+        if needs_time and cb["status"] != "needs_time":
+            continue
+        due = cb.get("due_at")
+        if (start and (not due or due < start)) or (end and (not due or due >= end)):
+            continue
+        rows.append((due or datetime.max, thread["key"], thread))
+    rows.sort(key=lambda row: row[:2])
+    total = len(rows)
+    if after:
+        cursor = cursor_position(after)
+        rows = [row for row in rows if row[:2] > cursor]
+    page = rows[:limit]
+    return {"data": _serialize([row[2] for row in page]), "total": total, "completed_with_time": completed, "completed_on_time": on_time,
+            "next_cursor": thread_cursor({"last_at": page[-1][0], "key": page[-1][1]}) if len(rows) > limit else None}
+
+
+@router.post("/conversations/{key:path}/callback")
+def update_callback(key: str, payload: CallbackPayload, user: Dict[str, Any] = Depends(require_user)):
+    _require_db()
+    state = mongo_client.inbox_threads.find_one({"_id": key})
+    if not state or not state.get("call_summary_cache"):
+        raise HTTPException(404, "Conversation not found")
+    if not _may_work_on(user, state):
+        raise HTTPException(403, "Only an admin or the assigned agent can update this callback")
+    cb = _callback(state)
+    if payload.revision != cb["revision"] or payload.request_id != cb["request_id"]:
+        raise HTTPException(409, "The callback changed. Refresh and try again.")
+    now = utc_now()
+    if payload.action == "schedule":
+        if not payload.due_at or not payload.due_at.tzinfo:
+            raise HTTPException(422, "Choose a date and time with a time zone")
+        due = _utc(payload.due_at)
+        if due <= now:
+            raise HTTPException(422, "Choose a future callback time")
+        saved = {"status": "scheduled", "due_at": due, "scheduled_at": now}
+        action = "rescheduled" if cb["status"] == "scheduled" else "scheduled"
+        message = f"Callback {action} for {due:%Y-%m-%d %H:%M} UTC"
+    elif payload.action == "complete" and cb["status"] in {"scheduled", "needs_time"}:
+        due = cb.get("due_at")
+        saved = {"status": "completed", "completed_at": now, "due_at": due,
+                 "on_time": now <= due if due else None}
+        message = "Callback completed" + ((" on time" if now <= due else " late") if due else "")
+    else:
+        raise HTTPException(422, "Choose an available callback action")
+    saved["workspace_id"] = user.get("workspace_id", "default")
+    saved["request_id"] = cb["request_id"]
+    event = {"type": "callback", "text": message, "at": now, "by_name": user.get("name"),
+             "owner": state.get("assigned_to"), **saved}
+    condition = {"_id": key, "callback_revision": state.get("callback_revision"), "assigned_to": state.get("assigned_to"),
+                 "call_summary_cache.callback_request_id": cb["request_id"]}
+    increments = {"callback_revision": 1}
+    if saved["status"] == "completed" and saved["on_time"] is not None:
+        increments.update(callback_completed_with_time=1, callback_completed_on_time=int(saved["on_time"]))
+    result = mongo_client.inbox_threads.update_one(condition, {"$set": {"callback": saved}, "$unset": {"callback_notice": ""}, "$inc": increments,
+                                                               "$push": {"events": event}})
+    if not result.matched_count:
+        raise HTTPException(409, "The callback or its owner changed. Refresh and try again.")
+    mongo_client.notifications.delete_many({"type": "callback_reminder", "conversation_id": key, "created_at": {"$lte": now}})
+    realtime.publish("thread", key=key, workspace=user.get("workspace_id", "default"))
     return {"success": True}
 
 

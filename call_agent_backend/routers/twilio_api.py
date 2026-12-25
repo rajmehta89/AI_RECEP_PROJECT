@@ -560,6 +560,16 @@ async def twilio_conversation_ws(websocket: WebSocket):
             user_transcript.append({"content": caller_text, "timestamp": timestamp, "language": session.get("preferred_language", "en")})
             transfer_service.append_message(session["session_id"], "user", caller_text)
 
+            from booking_dialog import voice_turn
+            booking_line = await asyncio.to_thread(voice_turn, "relay", session["session_id"], caller_text,
+                                                   session["phone_number"], memory.history())
+            if booking_line:
+                memory.add(caller_text, booking_line)
+                ai_responses.append({"content": booking_line, "timestamp": utc_iso(), "language": session.get("preferred_language", "en")})
+                transfer_service.append_message(session["session_id"], "assistant", booking_line)
+                await _send_text(websocket, booking_line, language=session.get("preferred_language", "en"))
+                continue
+
             transfer_intent = bot.analyze_transfer_intent(caller_text, history)
             if transfer_intent.get("should_transfer"):
                 session["transfer_attempted"] = True

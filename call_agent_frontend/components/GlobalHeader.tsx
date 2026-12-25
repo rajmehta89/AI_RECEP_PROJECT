@@ -1,7 +1,9 @@
 'use client'
+import { pollVisible } from '@/components/WorkspaceUser'
 
 import { AtSign, AudioLines, Bell, BellRing, CheckCheck, ChevronRight, ClipboardCheck, Hash, UserRound, Volume2, VolumeX } from 'lucide-react'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { api, roleLabel } from './PlatformUI'
@@ -9,8 +11,7 @@ import { isSoundMuted, playChime, setSoundMuted } from './notifySound'
 import { pageInfo } from './omni-data'
 
 type Notification = { _id: string; title?: string; message?: string; channel?: string; type?: string; conversation_id?: string; link?: string; created_at?: string }
-type User = { name?: string; email?: string; role?: string } | null
-
+type User = { id?: string; name?: string; email?: string; role?: string } | null
 function initials(user: User) {
   const source = (user?.name || user?.email || '?').trim()
   const parts = source.split(/[\s@._-]+/).filter(Boolean)
@@ -71,7 +72,8 @@ export default function GlobalHeader({ user }: { user?: User }) {
   const [muted, setMuted] = useState(false)
   useEffect(() => { setMuted(isSoundMuted()) }, [])
   const toggleSound = () => { const next = !muted; setSoundMuted(next); setMuted(next); if (!next) playChime() }  // play a sample when turning sound on
-  const { section, title } = pageInfo(pathname || '/')
+  const board = useSearchParams().get('view')==='board'
+  const { section, title } = pageInfo(pathname==='/leads' && board ? '/leads?view=board' : pathname || '/')
   const [notifications, setNotifications] = useState<Notification[]>([])
   const [showNotifications, setShowNotifications] = useState(false)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -84,10 +86,19 @@ export default function GlobalHeader({ user }: { user?: User }) {
     const load = (announce = false) => {
       if (loading) { announceAfterLoad = announceAfterLoad || announce; return }
       loading = true
-      api<any>('/api/platform/notifications?unread_only=true').then((result) => {
+      api<{ data: Notification[] }>('/api/platform/notifications?unread_only=true').then((result) => {
         if (!active) return
         const incoming: Notification[] = result.data || []
         const seen = seenNotificationIds.current
+        for (const item of incoming) {
+          if (item.type !== 'callback_reminder' || seen?.has(item._id) || !item.link) continue
+          const marker = 'relaydesk_callback_' + item._id
+          try {
+            if (window.localStorage.getItem(marker)) continue
+            window.localStorage.setItem(marker, '1')
+          } catch { /* The notification is still available for this session. */ }
+          toast(t => <Link href={item.link!} onClick={() => toast.dismiss(t.id)}>{item.title} ? Open conversation</Link>, {id: item._id})
+        }
         if (!seen) {
           seenNotificationIds.current = new Set(incoming.map((item) => item._id))
           const recentLeads = incoming.filter((item) => item.type === 'new_lead' && isRecentLead(item) && !wasLeadToastShown(item._id)).slice(0, 3)
@@ -111,10 +122,10 @@ export default function GlobalHeader({ user }: { user?: User }) {
     }
     const onInboxChanged = () => load(true)
     load()
-    const timer = window.setInterval(() => load(true), 15000)
+    const stopPolling = pollVisible(() => load(true), 15000)
     window.addEventListener('inbox:changed', onInboxChanged)  // also refreshes when a live lead event arrives
-    return () => { active = false; window.clearInterval(timer); window.removeEventListener('inbox:changed', onInboxChanged) }
-  }, [])
+    return () => { active = false; stopPolling(); window.removeEventListener('inbox:changed', onInboxChanged) }
+  }, [user?.id, user?.email])
 
   // Close the notifications panel on outside click, Escape, or navigation.
   useEffect(() => {
@@ -167,7 +178,7 @@ export default function GlobalHeader({ user }: { user?: User }) {
       <div className="app-notification-wrap" ref={panelRef}>
         <button type="button" className="app-icon-button" aria-label={`Notifications${notifications.length ? `, ${notifications.length} unread` : ''}`} aria-expanded={showNotifications} onClick={() => setShowNotifications((open) => !open)}>
           <Bell />
-          {notifications.length > 0 && <b>{notifications.length > 9 ? '9+' : notifications.length}</b>}
+          {notifications.length > 0 ? <b>{notifications.length > 9 ? '9+' : notifications.length}</b> : null}
         </button>
         {showNotifications && <div className="app-notifications" role="dialog" aria-label="Notifications">
           <header>
@@ -187,10 +198,10 @@ export default function GlobalHeader({ user }: { user?: User }) {
             : <p className="app-notifications-empty"><CheckCheck aria-hidden /><b>You’re all caught up</b><small>New leads, assignments, status changes, mentions and team messages show up here.</small></p>}
         </div>}
       </div>
-      {user && <div className="app-header-account" title={user.email || ''}>
+      {user && <button type="button" aria-label="My account" onClick={()=>router.push('/settings/account')} className="app-header-account" title={user.email || ''}>
         <span className="app-header-initials" aria-hidden>{initials(user)}</span>
         <span className="app-header-identity"><strong>{titleCase(user.name || user.email || 'Signed in')}</strong><small>{roleLabel(user.role)}</small></span>
-      </div>}
+      </button>}
     </div>
   </header>
 }

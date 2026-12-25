@@ -1,6 +1,7 @@
 'use client'
 
-import { FormEvent, useEffect, useState } from 'react'
+import { UpdateProfile, useWorkspaceUser } from '@/components/WorkspaceUser'
+import { useContext, FormEvent, useEffect, useState } from 'react'
 import { KeyRound, LogOut, Mail, Save, ShieldCheck, Trash2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { PageHeader } from '../../../components/OmniPage'
@@ -21,9 +22,10 @@ const TOKEN_KEY = 'agentflow_token'
 
 /** Every signed-in person's own settings: name and phone, password, and signing out of other devices. */
 export default function AccountPage() {
-  const [me, setMe] = useState<Me | null>(null)
+  const {user:me} = useWorkspaceUser()
+  const setMe = useContext(UpdateProfile)
   const [error, setError] = useState('')
-  const [profile, setProfile] = useState({ name: '', phone: '', timezone: '' })
+  const [profile, setProfile] = useState(() => ({ name: me.name || '', phone: me.phone || '', timezone: me.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone }))
   const [savingProfile, setSavingProfile] = useState(false)
   const [passwords, setPasswords] = useState({ current: '', next: '', confirm: '' })
   const [savingPassword, setSavingPassword] = useState(false)
@@ -40,7 +42,6 @@ export default function AccountPage() {
     const user: Me = result.data
     setMe(user); setProfile({ name: user.name || '', phone: user.phone || '', timezone: user.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone })
   }).catch((err) => setError(userFacingError(err)))
-  useEffect(() => { load() }, [])
   useEffect(() => { if (me && window.location.hash === '#call-data') document.getElementById('call-data')?.scrollIntoView({ block: 'start' }) }, [me])
 
   const saveProfile = async (event: FormEvent) => {

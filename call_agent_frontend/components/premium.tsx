@@ -53,7 +53,7 @@ export function Stat({ icon: Icon, label, value, delta, deltaInvert, hint, spark
 
 /** Card section with a title row (icon, title, subtitle, action). */
 export function Panel({ icon: Icon, title, subtitle, action, children, className = '', bodyClassName = 'p-5' }: { icon?: LucideIcon; title: string; subtitle?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string }) {
-  return <section className={`overflow-hidden rounded-2xl border border-[#E9DFFF] bg-white shadow-[0_18px_40px_-34px_rgba(73,35,117,.55)] ${className}`}>
+  return <section className={`surface-panel overflow-hidden rounded-2xl border border-[#E9DFFF] bg-white shadow-[0_18px_40px_-34px_rgba(73,35,117,.55)] ${className}`}>
     <header className="flex items-center justify-between gap-3 border-b border-[#E9DFFF] px-4 py-3 sm:px-5">
       <div className="flex min-w-0 items-center gap-2.5">
         {Icon && <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#F1EBFF] text-[#6C3BFF]"><Icon className="h-4 w-4" /></span>}
@@ -149,7 +149,7 @@ export function ShareList({ items, emptyText }: { items: { id: string; label: Re
 }
 
 export function EmptyHint({ text, action }: { text: string; action?: ReactNode }) {
-  return <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#E9DFFF] bg-[#F8F5FF] px-4 py-8 text-center text-sm text-slate-500">{text}{action && <div className="mt-3">{action}</div>}</div>
+  return <div className="rd-empty">{text}{action && <div className="mt-3">{action}</div>}</div>
 }
 
 export function Skeleton({ className = '' }: { className?: string }) {

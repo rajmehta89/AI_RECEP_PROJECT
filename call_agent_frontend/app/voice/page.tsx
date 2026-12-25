@@ -1,4 +1,5 @@
 'use client'
+import { useWorkspaceUser } from '@/components/WorkspaceUser'
 
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -20,7 +21,7 @@ export default function VoiceOverview() {
   const [overview, setOverview] = useState<Overview | null>(null)
   const [twilio, setTwilio] = useState<any>({})
   const [calls, setCalls] = useState<VoiceCall[]>([])
-  const [canEditAgent, setCanEditAgent] = useState(false)
+  const canEditAgent = useWorkspaceUser().can('manage_agents')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const refreshTimer = useRef<number>()
@@ -41,7 +42,6 @@ export default function VoiceOverview() {
 
   useEffect(() => {
     load()
-    api<any>('/api/auth/me').then((result) => { const permissions = ['owner', 'admin'].includes(String(result.data?.role || '').toLowerCase()) ? ['*'] : (result.data?.permissions || []); setCanEditAgent(permissions.includes('*') || permissions.includes('manage_agents')) }).catch(() => {})
     const onChange = () => {
       window.clearTimeout(refreshTimer.current)
       refreshTimer.current = window.setTimeout(() => load(true), 1500)

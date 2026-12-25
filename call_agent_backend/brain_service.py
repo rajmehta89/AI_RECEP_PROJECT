@@ -488,7 +488,7 @@ class BrainService:
         return chunks
 
     def ingest_text(self, source_type: str, source_name: str, text: str, source_id: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None,
-                    chunks: Optional[List[str]] = None, replaced_ids: Optional[List[str]] = None) -> Dict[str, Any]:
+                    chunks: Optional[List[str]] = None, replaced_ids: Optional[List[str]] = None, on_commit=None) -> Dict[str, Any]:
         collection = getattr(mongo_client, "brain_documents", None)
         sources = getattr(mongo_client, "brain_sources", None)
         if not mongo_client.is_connected() or collection is None or sources is None:
@@ -526,7 +526,7 @@ class BrainService:
             "metadata": metadata or {},
             "updated_at": now,
         }
-        replace_source(mongo_client, source_id, documents, source, replaced_ids)
+        replace_source(mongo_client, source_id, documents, source, replaced_ids, on_commit=on_commit)
         clear_brain_caches()  # invalidate only after the new source has committed
         return {"source_id": source_id, "source_type": source_type, "source_name": source_name, "chunks": len(documents), "embedding_enabled": bool(vectors and vectors[0])}
 
@@ -558,7 +558,7 @@ class BrainService:
             old_ids = [row.get("source_id") for row in previous if row.get("source_id")]
         return self.ingest_text("pdf", filename, "\n\n".join(pages), source_id=source_id, metadata={"filename": filename, "pages": len(reader.pages)}, replaced_ids=old_ids)
 
-    def ingest_url(self, url: str) -> Dict[str, Any]:
+    def ingest_url(self, url: str, *, on_commit=None) -> Dict[str, Any]:
         BeautifulSoup = _optional("bs4", "BeautifulSoup")
         if BeautifulSoup is None:
             raise RuntimeError("Web scraping support is not installed")
@@ -575,9 +575,9 @@ class BrainService:
             text = "\n".join(part.get_text("\n", strip=True) for part in (main, footer) if part is not None)
         else:
             text = soup.get_text("\n", strip=True)
-        return self.ingest_text("web", title[:200], text, source_id=f"web:{hashlib.sha256(url.encode('utf-8')).hexdigest()}", metadata={"url": url})
+        return self.ingest_text("web", title[:200], text, source_id=f"web:{hashlib.sha256(url.encode('utf-8')).hexdigest()}", metadata={"url": url}, on_commit=on_commit)
 
-    def ingest_shopify_catalog(self) -> Dict[str, Any]:
+    def ingest_shopify_catalog(self, *, on_commit=None) -> Dict[str, Any]:
         if not shopify_service.configured:
             raise RuntimeError("Shopify is not configured")
         products = shopify_service.products(limit=100)
@@ -586,7 +586,7 @@ class BrainService:
             variants = product.get("variants") or []
             variant_text = "; ".join(f"{item.get('title', 'Variant')}: price {item.get('price', 'unavailable')}, inventory {item.get('inventory_quantity', 0)}" for item in variants)
             lines.append(f"Product: {product.get('title', 'Unknown')}\nType: {product.get('product_type', '')}\nVendor: {product.get('vendor', '')}\nStatus: {product.get('status', 'unknown')}\nVariants: {variant_text}")
-        return self.ingest_text("shopify", "Shopify product catalog", "\n\n".join(lines), source_id="shopify:catalog", metadata={"products": len(products), "live": True})
+        return self.ingest_text("shopify", "Shopify product catalog", "\n\n".join(lines), source_id="shopify:catalog", metadata={"products": len(products), "live": True}, on_commit=on_commit)
 
     def source_list(self) -> List[Dict[str, Any]]:
         sources = getattr(mongo_client, "brain_sources", None)
@@ -599,7 +599,7 @@ class BrainService:
                 row["updated_at"] = row["updated_at"].isoformat() + "Z"
         return rows
 
-    def resync_source(self, source_id: str) -> Dict[str, Any]:
+    def resync_source(self, source_id: str, *, on_commit=None) -> Dict[str, Any]:
         """Refresh one stored source, replacing its previous chunks by source id."""
         sources = getattr(mongo_client, "brain_sources", None)
         collection = getattr(mongo_client, "brain_documents", None)
@@ -616,7 +616,10 @@ class BrainService:
             url = (source.get("metadata") or {}).get("url")
             if not url:
                 raise ValueError("This webpage does not have a saved URL")
-            result = self.ingest_url(url)
+            result = self.ingest_url(url, on_commit=on_commit)
+        elif source_type in {"woocommerce", "product_feed"}:
+            from catalogue_import import import_catalogue
+            result = import_catalogue(self, source_type, source["metadata"]["url"], on_commit=on_commit)
         elif source_type == "pdf":
             chunks = list(collection.find({"source_id": source_id}, {"text": 1, "chunk_index": 1}).sort("chunk_index", 1))
             text = "\n\n".join(str(chunk.get("text", "")) for chunk in chunks if chunk.get("text"))
@@ -635,7 +638,19 @@ class BrainService:
             raise RuntimeError("Database not connected")
         if source_id == "brain_settings":
             raise ValueError("Business knowledge is edited on the Knowledge form: clear the text there and save")
-        source = sources.find_one({"source_id": source_id}, {"source_name": 1, "source_type": 1})
+        source = sources.find_one({"source_id": source_id}, {"source_id": 1, "source_name": 1, "source_type": 1})
+        if source and source.get("source_type") == "approved_answer":
+            def reopen_review(session):
+                mongo_client.db.knowledge_reviews.update_one(
+                    {"_id": source_id.removeprefix("review:")}, {"$set": {"status": "open", "test": None, "updated_at": datetime.utcnow()},
+                    "$unset": {"answer": "", "approved_question": "", "approved_at": "", "approved_by": ""}, "$inc": {"revision": 1}},
+                    session=session)
+            removed = collection.count_documents({"source_id": source_id})
+            replace_source(mongo_client, source_id, [], None, on_commit=reopen_review)
+            clear_brain_caches()
+            return {"source_id": source_id, "source_name": source.get("source_name"), "source_type": "approved_answer", "chunks_removed": removed}
+        if source and source.get("source_type") == "bigcommerce":
+            mongo_client.db.catalogue_credentials.delete_one({"_id": source_id})
         removed = collection.delete_many({"source_id": source_id}).deleted_count
         if not source and not removed:
             raise LookupError("Source not found")
@@ -653,7 +668,7 @@ class BrainService:
         except Exception as exc:
             errors.append({"source_id": "brain_settings", "error": str(exc)})
         for source in self.source_list():
-            if source.get("source_type") not in {"web", "pdf"}:
+            if source.get("source_type") not in {"web", "pdf", "woocommerce", "product_feed"}:
                 continue
             try:
                 results.append(self.resync_source(source["source_id"]))
@@ -682,10 +697,10 @@ class BrainService:
             index_name = os.getenv("RAG_ATLAS_VECTOR_INDEX_NAME", "vector_index")
             pipeline = [
                 {"$vectorSearch": {"index": index_name, "path": "embedding", "queryVector": query_vector, "numCandidates": max(limit * 20, 50), "limit": limit}},
-                {"$project": {"source_name": 1, "source_type": 1, "text": 1, "score": {"$meta": "vectorSearchScore"}}},
+                {"$project": {"source_id": 1, "source_name": 1, "source_type": 1, "text": 1, "score": {"$meta": "vectorSearchScore"}}},
             ]
             minimum = self._minimum_relevance()
-            hits = [{"source": item.get("source_name", "Knowledge"), "source_type": item.get("source_type", "settings"), "text": item.get("text", ""), "score": round(float(item.get("score", 0)), 3)} for item in collection.aggregate(pipeline)]
+            hits = [{"source": item.get("source_name", "Knowledge"), "source_id": item.get("source_id"), "source_type": item.get("source_type", "settings"), "text": item.get("text", ""), "score": round(float(item.get("score", 0)), 3)} for item in collection.aggregate(pipeline)]
             return [item for item in hits if item["score"] >= minimum]
         except Exception:
             # Atlas Search is optional; a missing index or restricted permission must not break a live call.
@@ -793,7 +808,7 @@ class BrainService:
     def _knowledge_documents(self) -> List[Dict[str, Any]]:
         """The knowledge chunks (text and embeddings), cached briefly: the brain changes rarely, calls ask often."""
         collection = getattr(mongo_client, "brain_documents", None)
-        return _swr_cached(f"brain_documents:{_brain_version()}", 300, lambda: list(collection.find({}, {"text": 1, "embedding": 1, "embedding_local": 1, "source_name": 1, "source_type": 1}).limit(5000)), family="brain_documents")
+        return _swr_cached(f"brain_documents:{_brain_version()}", 300, lambda: list(collection.find({}, {"text": 1, "embedding": 1, "embedding_local": 1, "source_id": 1, "source_name": 1, "source_type": 1}).limit(5000)), family="brain_documents")
 
     def ensure_local_embeddings(self) -> int:
         """Give every knowledge chunk a local vector (older chunks predate them). Returns how many were added."""
@@ -858,7 +873,7 @@ class BrainService:
             scored.append((share * vector_score + (1 - share) * lexical, item))
         scored.sort(key=lambda pair: pair[0], reverse=True)
         minimum = self._minimum_relevance()
-        return [{"source": item.get("source_name", "Knowledge"), "source_type": item.get("source_type", "settings"), "text": item.get("text", ""), "score": round(score, 3)} for score, item in scored if score >= minimum][:limit]
+        return [{"source": item.get("source_name", "Knowledge"), "source_id": item.get("source_id"), "source_type": item.get("source_type", "settings"), "text": item.get("text", ""), "score": round(score, 3)} for score, item in scored if score >= minimum][:limit]
 
     def knowledge_text(self) -> str:
         """All knowledge as one text (cached with the documents), e.g. to check whether a place is mentioned at all."""
@@ -914,7 +929,7 @@ class BrainService:
             scored.append((score, item))
         scored.sort(key=lambda pair: pair[0], reverse=True)
         minimum = self._minimum_relevance()
-        return [{"source": item.get("source_name", "Knowledge"), "source_type": item.get("source_type", "settings"), "text": item.get("text", ""), "score": round(score, 3)} for score, item in scored if score >= minimum][:limit]
+        return [{"source": item.get("source_name", "Knowledge"), "source_id": item.get("source_id"), "source_type": item.get("source_type", "settings"), "text": item.get("text", ""), "score": round(score, 3)} for score, item in scored if score >= minimum][:limit]
 
     def channel_config(self, channel: str) -> Dict[str, Any]:
         defaults = {

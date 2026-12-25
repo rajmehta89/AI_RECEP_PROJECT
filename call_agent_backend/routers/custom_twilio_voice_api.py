@@ -1331,6 +1331,13 @@ async def custom_media_stream(websocket: WebSocket) -> None:
         nonlocal transfer_pending, earlier_handoff_text, unanswered_text, callback_requested, services
         agent_text = last_agent_text(memory.history())
         turn_timing = dict(turn_timing or {})
+        if not callback_requested:
+            from booking_dialog import voice_turn
+            booking_line = await asyncio.to_thread(voice_turn, "twilio", call_sid, text, caller, memory.history())
+            if booking_line:
+                drop_reply(prepared)
+                await control_reply(text, booking_line, heard_at, turn_timing, "booking")
+                return
         route_resolved = False
         bridge_diagnostics = prepared["bridge_diagnostics"] if prepared else {}
         bridge_state = prepared["bridge_state"] if prepared else {"task": None}

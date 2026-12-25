@@ -1,4 +1,5 @@
 'use client'
+import { pollVisible } from '@/components/WorkspaceUser'
 
 import Link from 'next/link'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
@@ -16,11 +17,14 @@ import { LEAD_LANGUAGES, leadLanguageLabel, type LeadLanguage } from '../../../c
 type Folder = 'all' | 'unassigned' | 'mine' | 'assigned' | 'mentioned' | 'failed' | 'channel'
 type Member = { id: string; name: string; email: string; role: string; assignable: boolean }
 /** One caller's thread: every call from them, newest activity first in the list. */
-type Conversation = { key: string; name: string; phone?: string; status?: string; last_at?: string; preview?: string; summary?: string; call_count: number; provider?: string; failed?: boolean; live?: boolean; closed?: boolean; closed_by_name?: string; assigned_to?: string; assigned_to_name?: string; assigned_by_name?: string; stage?: string; stage_by_name?: string; stage_at?: string; stage_reason?: string }
+import FlagQuestion from '@/components/FlagQuestion'
+import { CallbackEditor, type Callback } from '@/components/Callbacks'
+
+type Conversation = { callback?: Callback; key: string; name: string; phone?: string; status?: string; last_at?: string; preview?: string; summary?: string; call_count: number; provider?: string; failed?: boolean; live?: boolean; closed?: boolean; closed_by_name?: string; assigned_to?: string; assigned_to_name?: string; assigned_by_name?: string; stage?: string; stage_by_name?: string; stage_at?: string; stage_reason?: string }
 type Line = { role: 'customer' | 'agent' | 'human_agent'; text: string; at?: string; segment?: 'ai' | 'human' }
 type CallEntry = { id: string; at: string; phone?: string; status: string; live: boolean; failed: boolean; provider: string; channel_type?: string; duration: number; summary?: string; recording_url?: string; recording_sid?: string; full_recording_url?: string; full_recording_sid?: string; transfer_status?: string; human_callback_requested?: boolean; disconnection_reason?: string; messages: Line[] }
 type SmsAttachment = { url: string; name: string; content_type?: string }
-type SmsMessage = { _id?: string; body?: string; to?: string; from?: string; status?: string; created_at?: string; direction?: 'inbound' | 'outbound'; media_urls?: string[]; media_names?: string[]; media_attachments?: SmsAttachment[] }
+type SmsMessage = { channel?: string; automated?: boolean; _id?: string; body?: string; to?: string; from?: string; status?: string; created_at?: string; direction?: 'inbound' | 'outbound'; media_urls?: string[]; media_names?: string[]; media_attachments?: SmsAttachment[] }
 type TeamMessage = { _id: string; author_id: string; author_name: string; text: string; mentions: string[]; mention_names?: string[]; conversation_id?: string; created_at: string; edited_at?: string; read_by?: string[] }
 type ThreadEvent = { type: string; text: string; by_name?: string; at: string; to?: string; to_label?: string; reason?: string }
 type Profile = { name?: string; phone?: string; email?: string; company?: string; address?: string; tags?: string[]; source?: string; lead_status?: string; created_at?: string; notes?: string; lead_id?: string; preferred_language?: LeadLanguage }
@@ -218,8 +222,8 @@ export default function InboxPage() {
   // Keep the open thread current: every 3s while a call is live, otherwise every 10s.
   useEffect(() => {
     if (!detail?.key) return
-    const timer = window.setInterval(() => openConversation(detail.key, true), detail.live ? 3000 : 10000)
-    return () => window.clearInterval(timer)
+    const stopPolling = pollVisible(() => openConversation(detail.key, true), detail.live ? 3000 : 10000)
+    return () => stopPolling()
   }, [detail?.key, detail?.live, openConversation])
 
   const loadFolder = useCallback(async (quiet = false) => {
@@ -267,7 +271,7 @@ export default function InboxPage() {
 
   useEffect(() => { const timer = window.setTimeout(() => void loadFolder(), 250); return () => { window.clearTimeout(timer); listAbort.current?.abort() } }, [loadFolder])
   // Refresh the list too, so new calls, live badges and mentions appear without reloading.
-  useEffect(() => { if (folder === 'channel') return; const timer = window.setInterval(() => loadFolder(true), 10000); return () => window.clearInterval(timer) }, [folder, loadFolder])
+  useEffect(() => { if (folder === 'channel') return; const stopPolling = pollVisible(() => loadFolder(true), 10000); return () => stopPolling() }, [folder, loadFolder])
 
   // Live updates (components/realtime.ts): reload the list and the open conversation as soon as anything changes.
   const openKey = detail?.key
@@ -367,7 +371,7 @@ export default function InboxPage() {
       <div className="border-b border-[#F1EBFF] px-3.5 pb-2.5 pt-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="flex min-w-0 items-center gap-2 truncate text-[17px] font-extrabold tracking-tight text-slate-900">{stage && <StageIcon stage={stage} />}{title}{!loading && folder !== 'mentioned' && <span className="rounded-full bg-[#F1EBFF] px-2 py-0.5 text-[11px] font-bold text-[#5A2BE6]">{listTotal}</span>}</h2>
+            <h1 className="flex min-w-0 items-center gap-2 truncate text-[17px] font-extrabold tracking-tight text-slate-900">{stage && <StageIcon stage={stage} />}{title}{!loading && folder !== 'mentioned' && <span className="rounded-full bg-[#F1EBFF] px-2 py-0.5 text-[11px] font-bold text-[#5A2BE6]">{listTotal}</span>}</h1>
             {stage && <p className="mt-0.5 truncate text-[12px] text-slate-500" title={STAGE_HINTS[stage]}>{STAGE_HINTS[stage] || `Conversations in ${stageInfo(stage).label}.`}</p>}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -622,8 +626,8 @@ function ConversationDetail({ detail, canAssign, canWork, onAssign, onStage, onC
   useEffect(() => {
     const refreshSms = () => loadSms()
     window.addEventListener('inbox:refresh', refreshSms)
-    const timer = window.setInterval(refreshSms, 5000)
-    return () => { window.removeEventListener('inbox:refresh', refreshSms); window.clearInterval(timer) }
+    const stopPolling = pollVisible(refreshSms, 5000)
+    return () => { window.removeEventListener('inbox:refresh', refreshSms); stopPolling() }
   }, [loadSms])
 
   const sendSms = async () => {
@@ -753,6 +757,7 @@ function ConversationDetail({ detail, canAssign, canWork, onAssign, onStage, onC
     </div>
 
     <div className="min-h-0 flex-1 overflow-y-auto bg-[#FBFAFF] px-3 py-4 sm:px-5">
+      <CallbackEditor key={detail.key} id={detail.key} callback={detail.callback} editable={canWork} refresh={onChanged} />
       <SummaryBanner detail={detail} />
       <div className="mb-3 text-center text-[11px] text-slate-400">Conversation started {fullDate(detail.calls[0]?.at)}</div>
       <div className="space-y-3">
@@ -798,7 +803,7 @@ function SmsCard({ message }: { message: SmsMessage }) {
     <div className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 shadow-[0_8px_18px_-12px_rgba(108,59,255,.55)] ${inbound ? 'rounded-bl-md border border-slate-200 bg-white text-slate-800' : 'rounded-br-md bg-[#6C3BFF] text-white'}`}>
       {attachments.length ? <div className="mb-2 grid max-w-[280px] gap-1.5">{attachments.map((attachment) => { const displayUrl = localMediaUrl(attachment.url); return <a key={attachment.url} href={displayUrl} target="_blank" rel="noreferrer" className="overflow-hidden rounded-xl border border-[#E9DFFF] bg-[#F8F5FF]">{isImageMedia(attachment.url) ? <img src={displayUrl} alt={attachment.name} loading="lazy" className="max-h-56 w-full object-cover" /> : <span className={`flex items-center gap-2 px-3 py-2 text-[11px] font-semibold ${inbound ? 'text-slate-600' : 'text-white/90'}`}><Paperclip className="h-3.5 w-3.5 shrink-0" /><span className="truncate" title={attachment.name}>{attachment.name}</span></span>}</a> })}</div> : null}
       {message.body ? <p className="whitespace-pre-wrap break-words text-[13.5px] leading-[1.45]">{message.body}</p> : null}
-      <div className={`mt-1.5 flex items-center justify-end gap-2 text-[10.5px] ${inbound ? 'text-slate-400' : 'text-white/70'}`}><span>{inbound ? 'Customer' : 'You'}</span>{!inbound && <SmsStatus status={message.status} />}{message.created_at && <span>{clock(message.created_at)}</span>}</div>
+      <div className={`mt-1.5 flex items-center justify-end gap-2 text-[10.5px] ${inbound ? 'text-slate-400' : 'text-white/70'}`}><span>{message.channel==='whatsapp'?'WhatsApp':'SMS'} · {inbound ? 'Customer' : message.automated?'Booking assistant':'You'}</span>{!inbound && !message.automated && <SmsStatus status={message.status} />}{message.created_at && <span>{clock(message.created_at)}</span>}</div>
     </div>
   </div>
 }
@@ -1108,7 +1113,7 @@ function CallCard({ call, name, defaultOpen }: { call: CallEntry; name: string; 
               {group.lines.map((line, index) => <div key={index}
                 className={`w-fit max-w-full whitespace-pre-wrap break-words px-3 py-1.5 text-[13.5px] leading-[1.45] ${group.customer
                   ? `bg-white text-slate-800 ring-1 ring-[#E9DFFF] ${index === 0 ? 'rounded-t-2xl' : 'rounded-t-md'} rounded-r-2xl rounded-bl-md`
-                  : `bg-gradient-to-br from-[#7C4DFF] to-[#6C3BFF] text-white ${index === 0 ? 'rounded-t-2xl' : 'rounded-t-md'} rounded-l-2xl rounded-br-md`}`}>{line.text}</div>)}
+                  : `bg-gradient-to-br from-[#7C4DFF] to-[#6C3BFF] text-white ${index === 0 ? 'rounded-t-2xl' : 'rounded-t-md'} rounded-l-2xl rounded-br-md`}`}>{line.text}{group.customer && <FlagQuestion callId={call.id} text={line.text} />}</div>)}
               <span className="px-1 text-[10.5px] text-slate-400">{group.customer ? 'Caller' : lastLine.role === 'human_agent' ? 'Human agent' : providerLabel(call.provider)}{clock(lastLine.at) ? ` · ${clock(lastLine.at)}` : ''}</span>
             </div>
           </div></div> }) : <p className="py-2 text-center text-xs text-slate-400">{call.live ? 'Waiting for the first words…' : 'No transcript for this call.'}</p>}
@@ -1152,16 +1157,16 @@ function TeamChannel({ onOpenConversation }: { onOpenConversation: (id: string) 
   }).catch((error) => { log('channel load failed', error); toast.error(userFacingError(error)) }), [me])
   useEffect(() => {
     log('opening team channel'); load()
-    const timer = window.setInterval(load, 8000)  // backup for when the live connection is down
+    const stopPolling = pollVisible(load, 8000)  // backup for when the live connection is down
     const onRefresh = (event: Event) => { if ((event as CustomEvent<{ kind?: string }>).detail?.kind !== 'call') load() }
     window.addEventListener('inbox:refresh', onRefresh)
-    return () => { window.clearInterval(timer); window.removeEventListener('inbox:refresh', onRefresh) }
+    return () => { stopPolling(); window.removeEventListener('inbox:refresh', onRefresh) }
   }, [load])
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }) }, [messages.length])
   let lastDay = ''
   return <section className="flex h-[calc(100dvh-88px)] flex-col overflow-hidden rounded-2xl border border-[#E9DFFF] bg-white shadow-[0_18px_40px_-34px_rgba(70,35,117,.55)] lg:h-[calc(100vh-150px)]">
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E9DFFF] bg-gradient-to-r from-[#F8F5FF] to-white px-5 py-4">
-      <div className="flex min-w-0 items-center gap-3"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#8B5CF6] to-[#5A2BE6] text-white shadow-[0_12px_24px_-14px_rgba(95,52,126,.95)]"><Hash className="h-5 w-5" /></span><div className="min-w-0"><div className="text-xl font-extrabold tracking-tight text-slate-900">Team channel</div><div className="text-xs text-slate-500">Everyone in the workspace · type @ to mention someone</div></div></div>
+      <div className="flex min-w-0 items-center gap-3"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#8B5CF6] to-[#5A2BE6] text-white shadow-[0_12px_24px_-14px_rgba(95,52,126,.95)]"><Hash className="h-5 w-5" /></span><div className="min-w-0"><h1 className="text-xl font-extrabold tracking-tight text-slate-900">Team channel</h1><div className="text-xs text-slate-500">Everyone in the workspace · type @ to mention someone</div></div></div>
       <div className="flex items-center"><div className="flex -space-x-2">{members.slice(0, 6).map((member) => <span key={member.id} title={`${member.name} · ${roleLabel(member.role)}`} className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-[#8B5CF6] to-[#5A2BE6] text-[10px] font-bold text-white">{initials(member.name)}</span>)}</div><span className="ml-2 text-xs font-semibold text-slate-500">{members.length} member{members.length === 1 ? '' : 's'}</span></div>
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto bg-gradient-to-b from-[#F8F5FF] to-white px-5 py-4">{messages.length ? <div className="space-y-1">{messages.map((message) => {

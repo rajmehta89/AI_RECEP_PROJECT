@@ -357,9 +357,22 @@ def conversation_knowledge(caller_text: str, history: Optional[List[Dict[str, st
     if not earlier:
         return brain_service.retrieve_knowledge(caller_text, embed_budget_ms=budget)
     # Both searches at once (the local embedding model releases the GIL): ~100 ms instead of ~180 ms one after the other.
+    started = perf_counter()
     recent_search = _PROMPT_POOL.submit(brain_service.retrieve_knowledge, " ".join([*earlier, caller_text]), 4, budget)
-    current = brain_service.retrieve_knowledge(caller_text, embed_budget_ms=budget)
-    recent = recent_search.result(timeout=5)
+    try:
+        current = brain_service.retrieve_knowledge(caller_text, embed_budget_ms=budget)
+    except Exception as error:
+        logger.warning("voice: current question lookup failed (%s)", type(error).__name__)
+        current = []
+    # Once we have facts, the history search gets only the remaining search budget.
+    # A short follow-up with no matches of its own can still need the contextual result.
+    remaining = max(0.0, min(5.0, budget / 1000) - (perf_counter() - started)) if current else 5.0
+    try:
+        recent = recent_search.result(timeout=remaining)
+    except Exception as error:
+        recent_search.cancel()
+        logger.warning("voice: contextual knowledge skipped (%s)", type(error).__name__)
+        recent = []
     merged: List[Dict[str, Any]] = []
     seen: set = set()
     for item in [*current, *recent]:
@@ -1490,6 +1503,18 @@ async def retell_custom_llm_websocket(websocket: WebSocket, call_id: str) -> Non
             agent_messages.append({"content": reply, "timestamp": now})
             save_progress(event.get("transcript"), reply)
             return
+
+        if caller_text and event.get("interaction_type") == "response_required" and not callback_requested:
+            from booking_dialog import voice_turn
+            booking_line = await asyncio.to_thread(voice_turn, "retell", call_id, caller_text,
+                                                   caller_number, transcript[:-1], str(response_id))
+            if booking_line:
+                await send_event({"response_type": "response", "response_id": response_id,
+                                  "content": booking_line, "content_complete": True})
+                agent_messages.append({"content": booking_line, "timestamp": now})
+                transfer_service.append_message(call_id, "assistant", booking_line)
+                save_progress(event.get("transcript"), booking_line)
+                return
 
         streamed = False
         bridge_prelude = ""

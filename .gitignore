@@ -42,3 +42,6 @@
 /CRM_FIX_COMPLETION_2026-10-30.md
 /CRM_TOP_10_REVIEW_2026-10-30.md
 /target.md
+
+# Local isolated CRM fixture credentials and runtime artifacts
+/.crm-local/

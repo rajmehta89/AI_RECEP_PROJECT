@@ -121,6 +121,7 @@ class MongoDBClient:
             self.customers.create_index("phone", unique=True, sparse=True)
             self.customers.create_index("email", sparse=True)
             self.customers.create_index("updated_at")
+            self.inbox_threads.create_index([("callback.status", 1), ("callback.due_at", 1)], sparse=True)
             self.platform_settings.create_index("key", unique=True)
             self.automations.create_index("enabled")
             self.automations.create_index("updated_at")

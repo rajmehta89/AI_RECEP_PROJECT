@@ -4,6 +4,7 @@ Used by scripts/eval_voice_answers.py (real questions, real models, timed) and c
 """
 
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
@@ -79,3 +80,23 @@ def judge(case: Case, answer: str, sources: str) -> Dict[str, object]:
     if not answer.strip():
         problems.append("no answer")
     return {"ok": not problems, "problems": problems}
+
+
+def evaluate_voice_case(services, model: str, case: Case) -> dict:
+    from routers.retell_api import _max_response_tokens, _system_prompt, voice_temperature, voice_turn_reminder
+
+    started = time.perf_counter()
+    system = _system_prompt(case.question, case.phone, "", case.earlier, True)
+    prompt_ms = (time.perf_counter() - started) * 1000
+    reminder = voice_turn_reminder()
+    messages = [{"role": "system", "content": system}, *case.earlier, {"role": "user", "content": case.question}] + ([{"role": "system", "content": reminder}] if reminder else [])
+    asked, first, answer = time.perf_counter(), None, ""
+    for delta in services.stream_chat_completion(messages, _max_response_tokens(model), voice_temperature(), 1.0, model=model):
+        if first is None and delta.strip():
+            first = time.perf_counter()
+        answer += delta
+    done = time.perf_counter()
+    sources = " ".join([system, *(item["content"] for item in case.earlier), case.question])
+    verdict = judge(case, answer, sources)
+    return {"case": case.name, "kind": case.kind, "model": model, "question": case.question, "answer": answer.strip(), **verdict,
+            "prompt_ms": round(prompt_ms), "first_words_ms": round(((first or done) - asked) * 1000), "total_ms": round((done - asked) * 1000)}

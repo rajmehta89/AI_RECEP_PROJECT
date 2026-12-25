@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import type { Call, Device } from '@twilio/voice-sdk'
 import { Headphones, Mail, Mic, Phone, PhoneCall, PhoneOff, ShieldCheck, UserRound } from 'lucide-react'
 import { PageHeader } from '@/components/OmniPage'
 import { ActionButton, Spinner, api, StatusBadge } from '@/components/PlatformUI'
@@ -9,8 +10,10 @@ import { LEAD_LANGUAGES, type LeadLanguage } from '@/components/lead-language'
 type CallState = 'idle' | 'connecting' | 'connected' | 'error'
 
 export default function BrowserVoiceTestPage() {
-  const deviceRef = useRef<any>(null)
-  const callRef = useRef<any>(null)
+  const deviceRef = useRef<Device | null>(null)
+  const callRef = useRef<Call | null>(null)
+  const attemptRef = useRef(0)
+  const startingRef = useRef(false)
   const [state, setState] = useState<CallState>('idle')
   const [message, setMessage] = useState('Ready to start a browser-only test call.')
   const [callerName, setCallerName] = useState('Raj Mehta')
@@ -18,17 +21,27 @@ export default function BrowserVoiceTestPage() {
   const [callerPhone, setCallerPhone] = useState('+918866631491')
   const [callerLanguage, setCallerLanguage] = useState<LeadLanguage>('en')
 
-  const endCall = () => {
-    callRef.current?.disconnect()
-    deviceRef.current?.destroy()
+  const releaseCall = () => {
+    // Invalidate pending awaits and SDK callbacks before disconnecting.
+    attemptRef.current += 1
+    startingRef.current = false
+    const call = callRef.current
+    const device = deviceRef.current
     callRef.current = null
     deviceRef.current = null
+    call?.disconnect()
+    device?.destroy()
+  }
+
+  const endCall = () => {
+    const wasConnected = callRef.current?.status() === 'open'
+    releaseCall()
     setState('idle')
-    setMessage('Call ended. It appears in Call history within a few seconds.')
+    setMessage(wasConnected ? 'Call ended. Check Call history for the saved conversation.' : 'Connection cancelled. You can start another test.')
   }
 
   const startCall = async () => {
-    if (state === 'connecting' || state === 'connected') return
+    if (startingRef.current || deviceRef.current) return
     const name = callerName.trim()
     const email = callerEmail.trim()
     const phone = callerPhone.trim()
@@ -37,6 +50,15 @@ export default function BrowserVoiceTestPage() {
       setMessage('Add the caller name and mobile number before starting the test.')
       return
     }
+    startingRef.current = true
+    const attempt = ++attemptRef.current
+    const isCurrent = () => attemptRef.current === attempt
+    const finish = (nextState: CallState, nextMessage: string) => {
+      if (!isCurrent()) return
+      releaseCall()
+      setState(nextState)
+      setMessage(nextMessage)
+    }
     setState('connecting')
     setMessage('Saving caller details and connecting securely to Twilio...')
 
@@ -44,37 +66,51 @@ export default function BrowserVoiceTestPage() {
       const details = new URLSearchParams({ caller_name: name, caller_email: email, caller_phone: phone, caller_language: callerLanguage })
       const fetchToken = async () => (await api<{ success: boolean; data: { token: string } }>(`/api/twilio/browser-token?${details.toString()}`)).data.token
       const { Device } = await import('@twilio/voice-sdk')
+      if (!isCurrent()) return
+      const token = await fetchToken()
+      if (!isCurrent()) return
       // Ask for a fresh token a minute before expiry so long test calls are not cut off.
-      const device = new Device(await fetchToken(), { logLevel: 1, tokenRefreshMs: 60000 })
+      const device = new Device(token, { logLevel: 1, tokenRefreshMs: 60000 })
       deviceRef.current = device
 
       device.on('tokenWillExpire', async () => {
-        try { device.updateToken(await fetchToken()) } catch { /* the error handler reports a real expiry */ }
+        if (!isCurrent()) return
+        try {
+          const freshToken = await fetchToken()
+          if (isCurrent()) device.updateToken(freshToken)
+        } catch { /* the error handler reports a real expiry */ }
       })
       device.on('error', (error: Error) => {
-        setState('error')
-        setMessage(error.message || 'The browser call could not connect.')
-      })
-      device.on('disconnect', () => {
-        callRef.current = null
-        setState('idle')
-        setMessage('Call ended. It appears in Call history within a few seconds.')
+        finish('error', error.message || 'The browser call could not connect. Try again.')
       })
 
       await device.register()
+      if (!isCurrent()) return
       const call = await device.connect({ params: { source: 'browser_test', caller_name: name, caller_email: email, caller_phone: phone, caller_language: callerLanguage } })
+      if (!isCurrent()) {
+        call.disconnect()
+        return
+      }
       callRef.current = call
-      setState('connected')
-      setMessage('Connected. You should now hear the AI greeting through your speakers.')
+      const onAccepted = () => {
+        if (!isCurrent()) return
+        setState('connected')
+        setMessage('Connected. You should now hear the AI greeting through your speakers.')
+      }
+      call.on('accept', onAccepted)
+      call.on('disconnect', () => finish('idle', 'Call ended. Check Call history for the saved conversation.'))
+      call.on('cancel', () => finish('idle', 'The call was cancelled. You can start another test.'))
+      call.on('reject', () => finish('error', 'The call was rejected. Check your voice provider settings and try again.'))
+      call.on('error', (error: Error) => finish('error', error.message || 'The call failed. Try again.'))
+      // Acceptance or termination can happen before connect() resolves.
+      if (call.status() === 'open') onAccepted()
+      else if (call.status() === 'closed') finish('idle', 'The call ended before connecting. You can start another test.')
     } catch (error) {
-      deviceRef.current?.destroy()
-      deviceRef.current = null
-      setState('error')
-      setMessage(error instanceof Error ? error.message : 'The browser call could not start.')
+      finish('error', error instanceof Error ? error.message : 'The browser call could not start. Try again.')
     }
   }
 
-  useEffect(() => () => { deviceRef.current?.destroy() }, [])
+  useEffect(() => releaseCall, [])
 
   const active = state === 'connecting' || state === 'connected'
   return <div className="space-y-6">
@@ -88,7 +124,7 @@ export default function BrowserVoiceTestPage() {
 
       <div className="mt-7 rounded-2xl border border-slate-200 bg-slate-50 p-5">
         <div className="flex items-center gap-2 text-sm font-semibold text-slate-800"><Mic className="h-4 w-4 text-[#5A2BE6]" />Call status</div>
-        <p className="mt-2 text-sm leading-6 text-slate-600">{message}</p>
+        <p role="status" aria-live="polite" className="mt-2 text-sm leading-6 text-slate-600">{message}</p>
       </div>
 
       <div className="mt-6 rounded-2xl border border-[#E9DFFF] bg-[#FCFAFF] p-5">
